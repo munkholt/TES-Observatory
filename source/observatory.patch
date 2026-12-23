@@ -1,0 +1,2100 @@
+diff --git a/Assets/Python/CvEventManager.py b/Assets/Python/CvEventManager.py
+index d75e26ee..0bf70d68 100644
+--- a/Assets/Python/CvEventManager.py
++++ b/Assets/Python/CvEventManager.py
+@@ -223,6 +223,12 @@ class CvEventManager:
+ 		if ( eventType == self.EventKeyDown ):
+ 			theKey=int(key)
+ 
++			if self.bCtrl and self.bShift and theKey == int(InputTypes.KB_O) and hasattr(game, "observerRun"):
++				message = game.observerRun(-1)
++				if message:
++					CyInterface().addImmediateMessage(message, "")
++					return 1
++
+ 			#Custom Camera Controls
+ 
+ 			if (theKey == int(InputTypes.KB_LEFT)):
+diff --git a/Assets/Python/Screens/CvDomesticAdvisor.py b/Assets/Python/Screens/CvDomesticAdvisor.py
+index 0242bad8..ebd93556 100644
+--- a/Assets/Python/Screens/CvDomesticAdvisor.py
++++ b/Assets/Python/Screens/CvDomesticAdvisor.py
+@@ -48,6 +48,7 @@ localText = CyTranslator()
+ class CvDomesticAdvisor:
+ 	"Domestic Advisor Screen"
+ 	def __init__(self):
++		self.economy = None
+ 		self.listSelectedCities = []
+ 		self.selectedSelectionGroupHeadUnitID = -1
+ 		
+@@ -122,6 +123,12 @@ class CvDomesticAdvisor:
+ 
+ 		screen.setLabel("DomesticScreenWidgetHeader", "Background", u"<font=4b>" + localText.getText("TXT_KEY_DOMESTIC_ADVISOR_TITLE", ()).upper() + u"</font>", CvUtil.FONT_CENTER_JUSTIFY, self.nScreenWidth / 2, 4, 0, FontTypes.TITLE_FONT, WidgetTypes.WIDGET_GENERAL, -1, -1)
+ 
++		# Exit and Escape already destroyed the previous screen's widgets.
++		# Only Back and redraw may delete widgets on the live screen.
++		self.economy = None
++		if hasattr(gc.getGame(), "economyReport") and not gc.getGame().isGameMultiPlayer():
++			screen.setText("TESEconomyOpen", "Background", u"<font=3b>ECONOMY</font>", CvUtil.FONT_LEFT_JUSTIFY, 80, 8, 0, FontTypes.TITLE_FONT, WidgetTypes.WIDGET_GENERAL, 19200, -1)
++
+ 		self.StateButtons = []
+ 		self.StatePages = []
+ 		self.StateWindow = []
+@@ -866,6 +873,22 @@ class CvDomesticAdvisor:
+ 	# Will handle the input for this screen...
+ 	def handleInput (self, inputClass):
+ 		' Calls function mapped in DomesticAdvisorInputMap'
++		if inputClass.getNotifyCode() == NotifyCode.NOTIFY_CLICKED and inputClass.getButtonType() == WidgetTypes.WIDGET_GENERAL:
++			action = inputClass.getData1()
++			if action == 19200 and self.economy == None:
++				from TESEconomy import Economy
++				self.economy = Economy(self, gc.getGame())
++				return 1
++			if self.economy != None:
++				if self.economy.click(action):
++					return 1
++				self.economy.close()
++				self.economy = None
++				self.drawContents()
++				if action == 19200:
++					return 1
++		if self.economy != None:
++			return 0
+ 		
+ 		if self.StateWindow[self.CurrentState] != None:
+ 			returnVal = self.StateWindow[self.CurrentState].handleInput(inputClass)
+@@ -942,6 +965,8 @@ class CvDomesticAdvisor:
+ 				self.listSelectedCities.append(screen.getTableText(self.StatePages[self.CurrentState][self.CurrentPage] + "ListBackground", 2, iCity))
+ 
+ 	def update(self, fDelta):
++		if self.economy != None:
++			return
+ 		if (CyInterface().isDirty(InterfaceDirtyBits.Domestic_Advisor_DIRTY_BIT)):
+ 			CyInterface().setDirty(InterfaceDirtyBits.Domestic_Advisor_DIRTY_BIT, False)
+ 			player = gc.getPlayer(gc.getGame().getActivePlayer())
+@@ -958,6 +983,8 @@ class CvDomesticAdvisor:
+ 			self.drawContents()
+ 			
+ 	def getWidgetHelp(self, argsList):
++		if self.economy != None:
++			return u""
+ 		if self.StateWindow[self.CurrentState] != None:
+ 			returnVal = self.StateWindow[self.CurrentState].getWidgetHelp(argsList)
+ 			if returnVal != None:
+diff --git a/Assets/Python/Screens/TESEconomy.py b/Assets/Python/Screens/TESEconomy.py
+new file mode 100644
+index 00000000..c3b68707
+--- /dev/null
++++ b/Assets/Python/Screens/TESEconomy.py
+@@ -0,0 +1,335 @@
++# Single-player Observatory view for WTP's Domestic Advisor. Python 2.4.
++from CvPythonExtensions import *
++import CvUtil
++import CvScreenEnums
++
++
++def records(data):
++    lines = data.splitlines()
++    fields = lines[0].split(u"\t")
++    return [dict(zip(fields, line.split(u"\t"))) for line in lines[1:]]
++
++
++def display(s):
++    return s.replace(u"<", u"(").replace(u">", u")")
++
++
++def nonzero(row, keys):
++    for k in keys:
++        if row[k] and row[k] != u"0":
++            return True
++    return False
++
++
++# Each entry has a heading, field and relative width.
++PAGES = (
++    ("Colonies", "city", "Productive workers are estimated. Value uses fixed reference prices.",
++     (("Pop","population",6), ("Active","active",8), ("Idle exp.","idle_experts",9),
++      ("Vacant","open_slots",8), ("Stored","storage",8), ("Limit","capacity",7),
++      ("Food","food",7), ("Net food","food_net",9), ("Value","value",9))),
++    ("Shortages", "yield", "Gap is missing input now. Blocked is lost raw output. Inbound is cargo on a mission here.",
++     (("Good","item",19), ("Stock","stock",8), ("Made","gross",8), ("Used","use",8),
++      ("Gap","gap",7), ("Blocked","blocked",10), ("Inbound","inbound",10))),
++    ("Jobs", "jobs", "Idle experts and vacant indoor jobs. Recipes sharing a workshop share its slots.",
++     (("Expert or workplace","item",25), ("Idle experts","idle_experts",14),
++      ("Working","filled",10), ("Seats","seats",9), ("Vacant","open_slots",9))),
++    ("Goods", "yield", "Current assignments, before cargo transfers, domestic sales and overflow.",
++     (("Good","item",19), ("Stock","stock",8), ("Made","gross",8), ("Used","use",8),
++      ("Net","net",7), ("Reserve","reserve",10), ("Inbound","inbound",10))),
++    ("Flows", "yield", "Transfers and use during the sample. Sold combines threshold sales and paid overflow.",
++     (("Good","item",17), ("Passes","passes",8), ("In","arrivals",6), ("Out","departures",6),
++      ("Used","consumed",8), ("Market","market",9), ("Sold","overflow_sale",8), ("Waste","waste",8))),
++    ("Fleet & AI", "fleet", "Occupied cargo slots include passengers. Timings cover staff assignment and route planning only.",
++     (("Used","filled",9), ("Slots","seats",9), ("Staff calls","staff_calls",13),
++      ("Staff us","staff_us",14), ("Route calls","route_calls",13), ("Route us","route_us",14)))
++)
++
++
++# Secondary views keep the original Flows page available on older DLLs.
++FLOWS = (
++    ("All flows", PAGES[4][2], PAGES[4][3]),
++    ("Warehouse", "Warehouse goods only. Other is the remaining change, including building and equipment costs.",
++     (("Good","item",15), ("Open","opening_stock",6), ("Made","produced",6),
++      ("In","arrivals",5), ("Out","departures",5), ("Used","consumed",6), ("Sold","sold",6),
++      ("Waste","waste",7), ("End","closing_stock",6), ("Other","residual",7))),
++    ("Sales", "Warehouse goods. Market, threshold and forced sale quantities are followed by their gold proceeds.",
++     (("Good","item",15), ("Market","market",8), ("Gold","market_gold",7),
++      ("Threshold","clearance_sale",11), ("Gold","clearance_gold",7),
++      ("Forced","forced_sale",8), ("Gold","forced_gold",7), ("Waste","waste",7))),
++    ("Freight", "Warehouse goods. Pickups are new route loads for this town. Only arrivals add stock.",
++     (("Good","item",15), ("Inbound at start","opening_inbound",16), ("Pickups","route_dispatch",9),
++      ("Arrivals","arrivals",9), ("Departures","departures",12)))
++)
++
++
++def warehouse_rows(rows, view):
++    result = []
++    for r in rows:
++        if r["kind"] != "yield" or not r.get("closing_stock"):
++            continue
++        if view == 1:
++            if not nonzero(r, ("opening_stock","closing_stock","produced","arrivals","departures",
++                               "consumed","market","overflow_sale","waste","residual")):
++                continue
++            r = dict(r)
++            r["sold"] = u"%d" % (int(r["market"]) + int(r["overflow_sale"]))
++            if r["residual"] and int(r["residual"]) > 0:
++                r["residual"] = u"+" + r["residual"]
++        elif view == 2 and not nonzero(r, ("market","overflow_sale","waste")):
++            continue
++        elif view == 3 and not nonzero(r, ("opening_inbound","route_dispatch","arrivals","departures")):
++            continue
++        result.append(r)
++    return result
++
++
++def page_rows(rows, page):
++    result = []
++    for r in rows:
++        kind = r["kind"]
++        if page == 2:
++            if kind == "expert" or (kind == "facility" and int(r["open_slots"]) > 0):
++                result.append(r)
++            continue
++        if kind != PAGES[page][1]:
++            continue
++        if page == 1 and not nonzero(r, ("gap","blocked")):
++            continue
++        if page == 3 and not nonzero(r, ("stock","gross","use","net","reserve","inbound","gap","blocked","importing","exporting")):
++            continue
++        if page == 4 and not nonzero(r, ("arrivals","departures","consumed","market","overflow_sale","waste")):
++            continue
++        result.append(r)
++    return result
++
++
++class Economy:
++    def __init__(self, advisor, game):
++        self.screen = CyGInterfaceScreen("DomesticAdvisor", CvScreenEnums.DOMESTIC_ADVISOR)
++        self.width = advisor.nScreenWidth
++        self.height = advisor.nScreenHeight
++        self.game = game
++        self.allPlayers = False
++        self.pages = PAGES
++        self.canObserve = hasattr(game, "observerRun") and not game.isGameMultiPlayer()
++        self.observerMenu = False
++        self.runLengths = (5, 10, 20, 50, 100, 200)
++        self.runTurns = 20
++        self.seeded = self.canObserve and hasattr(game, "startObserver")
++        self.seeds = (0, 421, 1492, 1701)
++        self.seed = 0
++        self.trace = 0
++        self.towns = [(-1, u"Off")]
++        self.flow = 0
++        self.page = 0
++        self.offset = 0
++        self.widgets = []
++        self.rows = records(game.economyReport(0, False))
++        if self.seeded:
++            for row in self.rows:
++                if row["kind"] == "city":
++                    self.towns.append((int(row["city_id"]), display(row["city"][:28])))
++        window = advisor.StateWindow[advisor.CurrentState]
++        if window != None:
++            window.hide()
++        else:
++            self.screen.hide(advisor.StatePages[advisor.CurrentState][advisor.CurrentPage] + "ListBackground")
++        self.draw()
++
++    def close(self):
++        for name in self.widgets:
++            self.screen.deleteWidget(name)
++        self.widgets = []
++
++    def button(self, action, text, x, y, selected=False):
++        name = "TESButton" + str(action)
++        self.widgets.append(name)
++        if selected:
++            text = u"<color=255,215,100,255>" + text + u"</color>"
++        self.screen.setText(name, "Background", u"<font=2b>" + text + u"</font>",
++            CvUtil.FONT_CENTER_JUSTIFY, x, y, 0, FontTypes.TITLE_FONT,
++            WidgetTypes.WIDGET_GENERAL, action, -1)
++
++    def label(self, name, text, y):
++        self.widgets.append(name)
++        self.screen.setLabel(name, "Background", u"<font=2>" + display(text) + u"</font>",
++            CvUtil.FONT_CENTER_JUSTIFY, self.width // 2, y, 0, FontTypes.TITLE_FONT,
++            WidgetTypes.WIDGET_GENERAL, -1, -1)
++
++    def drawObserver(self, message=u""):
++        self.close()
++        self.observerMenu = True
++        w = self.width
++        status = self.game.observerRun(0)
++        self.button(19231, u"Back to Economy", w//7, 49)
++        self.label("TESRunTitle", u"OBSERVATORY   /   1 RC1   /   Turn " + self.rows[0]["turn"], 49)
++        self.label("TESRunControl", u"The AI will play your nation and advance this game. Normal autosaves may rotate.", 95)
++        self.label("TESRunSave", u"Keep a manual save first. Reload that same save before testing another version.", 119)
++        self.label("TESRunExport", u"TES Reports gets a new folder with every colony at the start, every 5 turns and at the end.", 154)
++        self.label("TESRunStop", u"Press Ctrl+Shift+O on the map to finish early at your next turn.", 178)
++        if status.startswith(u"Running"):
++            self.button(19239, u"Finish at next turn", w//2, 272, True)
++        else:
++            for i in range(len(self.runLengths)):
++                turns = self.runLengths[i]
++                self.button(19232+i, u"%d turns" % turns, w*(i+1)//(len(self.runLengths)+1), 227, turns == self.runTurns)
++            y = 277
++            if self.seeded:
++                for i in range(len(self.seeds)):
++                    title = u"Current RNG"
++                    if i:
++                        title = u"Seed %d" % self.seeds[i]
++                    self.button(19240+i, title, w*(i+1)//5, 264, self.seed == i)
++                self.label("TESSeedHelp", u"A fixed seed changes future rolls in this run. Reload your manual save to resume play.", 293)
++                self.label("TESTraceTown", u"Freight trace    " + self.towns[self.trace][1], 335)
++                if len(self.towns) > 1:
++                    self.button(19244, u"Previous town", w//5, 335)
++                    self.button(19245, u"Next town", 4*w//5, 335)
++                y = 383
++            self.button(19238, u"Start %d AI turns" % self.runTurns, w//2, y, True)
++        self.label("TESRunStatus", message or status, 427)
++
++    def click(self, action):
++        if self.canObserve and action == 19230:
++            self.drawObserver()
++            return True
++        if self.observerMenu:
++            if action == 19231:
++                self.observerMenu = False
++                self.draw()
++            elif 19232 <= action < 19232 + len(self.runLengths):
++                self.runTurns = self.runLengths[action-19232]
++                self.drawObserver()
++            elif self.seeded and 19240 <= action <= 19243:
++                self.seed = action - 19240
++                self.drawObserver()
++            elif self.seeded and action in (19244, 19245):
++                self.trace = (self.trace + (action - 19244)*2 - 1) % len(self.towns)
++                self.drawObserver()
++            elif action == 19238 or action == 19239:
++                command = self.runTurns
++                if action == 19239:
++                    command = -1
++                if self.seeded and command > 0:
++                    result = self.game.startObserver(command, self.seeds[self.seed], self.towns[self.trace][0])
++                else:
++                    result = self.game.observerRun(command)
++                if result == u"Started" or (command == -1 and result):
++                    self.close()
++                    self.screen.hideScreen()
++                else:
++                    self.drawObserver(result or u"Observer unavailable.")
++            elif 0 <= action <= 102:
++                return False
++            return True
++        if action == 19200:
++            return False
++        if action >= 19201 and action <= 19200 + len(self.pages):
++            self.page = action - 19201
++            self.offset = 0
++        elif action == 19210:
++            self.draw(self.game.economyReport(1, self.allPlayers))
++            return True
++        elif action == 19211:
++            command = 2
++            if self.rows[0]["recording"] == u"1":
++                command = 3
++            self.rows = records(self.game.economyReport(command, self.allPlayers))
++            if command == 3 and self.rows[0]["recording"] == u"1":
++                self.draw(u"Export failed. Still recording. Check space and try Stop again.")
++                return True
++            self.offset = 0
++        elif action == 19212:
++            self.allPlayers = not self.allPlayers
++            self.rows = records(self.game.economyReport(0, self.allPlayers))
++            self.offset = 0
++        elif action == 19213:
++            self.offset = max(0, self.offset - 80)
++        elif action == 19214:
++            self.offset += 80
++        elif 19217 <= action < 19217 + len(FLOWS) and self.page == 4:
++            self.flow = action - 19217
++            self.offset = 0
++        elif action >= 0 and action <= 102:
++            return False
++        else:
++            return True
++        self.draw()
++        return True
++
++    def draw(self, message=u""):
++        self.close()
++        screen = self.screen
++        w = self.width
++        bottom = self.height - 83
++        meta = self.rows[0]
++        width = 2 * (len(self.pages) + 2)
++        if self.canObserve:
++            width += 2
++            self.button(19230, u"Observer", w*(width-3)//width, 49)
++        self.button(19200, u"Back", w // width, 49)
++        for i in range(len(self.pages)):
++            self.button(19201+i, self.pages[i][0], w*(2*i+3)//width, 49, i == self.page)
++        self.button(19210, u"Export TSV", w*(width-1)//width, 49, True)
++        status = u"Turn " + meta["turn"]
++        record = u"Start recording"
++        if meta["start"]:
++            status += u"    Sample " + meta["start"] + u" - " + meta["end"]
++            record = u"New sample"
++            if meta["recording"] == u"1":
++                status += u"    Recording"
++                record = u"Stop recording"
++            else:
++                status += u"    Stopped"
++        else:
++            status += u"    Snapshot only"
++        self.button(19211, record, w//9, bottom-23)
++        title, kind, hint, fields = self.pages[self.page]
++        top = 76
++        audit = self.page == 4 and meta["start"] and "opening_stock" in meta
++        if audit:
++            for i in range(len(FLOWS)):
++                self.button(19217+i, FLOWS[i][0], w*(2*i+1)//(2*len(FLOWS)), top, i == self.flow)
++            title, hint, fields = FLOWS[self.flow]
++            top += 26
++        scope = u"Show AI (spoilers)"
++        if self.allPlayers:
++            scope = u"Own colonies only"
++            status += u"    All nations"
++        self.button(19212, scope, w*8//9, bottom-23)
++        cols = [("Nation","nation",13)]
++        if kind != "fleet":
++            cols.append(("Colony","city",17))
++        cols.extend(fields)
++        if audit and self.flow:
++            data = warehouse_rows(self.rows, self.flow)
++        else:
++            data = page_rows(self.rows, self.page)
++        if len(data) > 80:
++            if self.offset > 0:
++                self.button(19213, u"Prev", w//4, bottom-23)
++            if self.offset + 80 < len(data):
++                x = w*3//4
++                self.button(19214, u"Next", x, bottom-23)
++            status += u"    %d-%d / %d" % (self.offset+1, min(len(data),self.offset+80), len(data))
++        if not data:
++            if self.page == 4 and not meta["start"]:
++                hint = u"Record saves your own economy locally every 5 turns and on stop."
++            else:
++                hint = u"No matching entries in this snapshot."
++        self.label("TESStatus", status, bottom-23)
++        self.label("TESHint", message or hint, bottom-49)
++        name = "TESEconomyTable"
++        self.widgets.append(name)
++        screen.addTableControlGFC(name, len(cols), 10, top, w-20, bottom-52-top, False, False, 24, 24, TableStyles.TABLE_STYLE_STANDARD)
++        total = sum([col[2] for col in cols])
++        for i in range(len(cols)):
++            screen.setTableColumnHeader(name, i, u"<font=2>" + cols[i][0] + u"</font>", (w-48)*cols[i][2]//total)
++        for r in data[self.offset:self.offset+80]:
++            line = screen.appendTableRow(name)
++            for i in range(len(cols)):
++                key = cols[i][1]
++                value = display(r[key])
++                if key in ("gap", "blocked", "waste", "idle_experts", "residual") and value and value != u"0" or key == "food_net" and value.startswith(u"-"):
++                    value = u"<color=255,145,100,255>" + value + u"</color>"
++                screen.setTableText(name, i, line, u"<font=2>" + value + u"</font>", "", WidgetTypes.WIDGET_GENERAL, -1, -1, CvUtil.FONT_LEFT_JUSTIFY)
+diff --git a/Project Files/DLLSources/CvCity.cpp b/Project Files/DLLSources/CvCity.cpp
+index c359c4a2..3fea1aab 100644
+--- a/Project Files/DLLSources/CvCity.cpp	
++++ b/Project Files/DLLSources/CvCity.cpp	
+@@ -1,6 +1,7 @@
+ // city.cpp
+ 
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CvGlobals.h"
+ #include "CvCity.h"
+ #include "CvArea.h"
+@@ -7141,6 +7142,10 @@ void CvCity::doGrowth()
+ 	iDiff = foodDifference();
+ 
+ 	changeFood(iDiff, true);
++	// Read the actual ration balance before WTP resets a deficit or
++	// uses a surplus for growth. No extra production forecast.
++	if (EconomyDiagnostics::recording && !isNative())
++		EconomyDiagnostics::foodBalance(*this, getFood(), iDiff);
+ 	changeFoodKept(iDiff);
+ 
+ 	setFoodKept(range(getFoodKept(), 0, ((growthThreshold() * getMaxFoodKeptPercent()) / 100)));
+@@ -7268,7 +7273,10 @@ void CvCity::doYields()
+ {
+ 	OOS_LOG("CvCity::doYields start", getID());
+ 	int aiYields[NUM_YIELD_TYPES];
+-	calculateNetYields(aiYields, NULL, NULL, true);
++	int observedUse[NUM_YIELD_TYPES];
++	calculateNetYields(aiYields, NULL, EconomyDiagnostics::recording ? observedUse : NULL, true);
++	if (EconomyDiagnostics::recording)
++		EconomyDiagnostics::production(*this, observedUse, aiYields);
+ 
+ 	const int iTotalYields = getTotalYieldStored();
+ 	const int iMaxCapacity = getMaxYieldCapacity();
+@@ -7322,6 +7330,8 @@ void CvCity::doYields()
+ 				// WTP, ray, Domestic Market Profit Modifier - END
+ 
+ 				aiYields[eYield] -= iAmount;
++				if (EconomyDiagnostics::recording)
++					EconomyDiagnostics::removal(*this, eYield, iAmount, EconomyDiagnostics::DOMESTIC_SALE, iProfit);
+ 				GET_PLAYER(getOwnerINLINE()).changeGold(iProfit);
+ 				iTotalProfitFromDomesticMarket = iTotalProfitFromDomesticMarket + iProfit;
+ 			}
+@@ -7465,12 +7475,18 @@ void CvCity::doYields()
+ 					}
+ 
+ 					int iProfit = iOverflowYieldSellPercent * iComparableProfitInEast / 100;
++
+ 					// R&R, ray , Changes to Custom House - END
+ 					if (iProfit > 0)
+ 					{
+ 						CvPlayer& kPlayerEurope = GET_PLAYER(GET_PLAYER(getOwnerINLINE()).getParent());
+ 						OOS_LOG_3("doYields", CvString(getName()).c_str(), iProfit);
+-						GET_PLAYER(getOwnerINLINE()).changeGold(iProfit * GET_PLAYER(getOwnerINLINE()).getExtraTradeMultiplier(kPlayerEurope.getID()) / 100);
++						const int iCredited = iProfit * GET_PLAYER(getOwnerINLINE()).getExtraTradeMultiplier(kPlayerEurope.getID()) / 100;
++						GET_PLAYER(getOwnerINLINE()).changeGold(iCredited);
++						if (EconomyDiagnostics::recording)
++							EconomyDiagnostics::removal(*this, eYield, iLoss,
++								iTotalYields < iMaxCapacity ? EconomyDiagnostics::THRESHOLD_SALE : EconomyDiagnostics::FORCED_SALE,
++								iCredited);
+ 
+ 						int iDiscountedLoss = iOverflowYieldSellPercent * iLoss / 100;
+ 						const TradeLocationTypes BestPort = iEuropeProfit > iAfricaProfit ? TRADE_LOCATION_EUROPE : TRADE_LOCATION_AFRICA;
+@@ -7504,6 +7520,8 @@ void CvCity::doYields()
+ 					}
+ 					else
+ 					{
++						if (EconomyDiagnostics::recording)
++							EconomyDiagnostics::removal(*this, eYield, iLoss, EconomyDiagnostics::UNPAID_LOSS, 0);
+ 						CvWString szBuffer = gDLL->getText("TXT_KEY_GOODS_LOST", iLoss, GC.getYieldInfo(eYield).getChar(), getNameKey());
+ 						gDLL->UI().addPlayerMessage(getOwnerINLINE(), false, GC.getEVENT_MESSAGE_TIME(), szBuffer, coord(), "AS2D_DEAL_CANCELLED", MESSAGE_TYPE_MINOR_EVENT, GC.getYieldInfo(eYield).getButton(), COLOR_RED, true, true);
+ 					}
+diff --git a/Project Files/DLLSources/CvCityAI.cpp b/Project Files/DLLSources/CvCityAI.cpp
+index 3081d9ab..e25d62c0 100644
+--- a/Project Files/DLLSources/CvCityAI.cpp	
++++ b/Project Files/DLLSources/CvCityAI.cpp	
+@@ -1,6 +1,7 @@
+ ﻿// cityAI.cpp
+ 
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CvGlobals.h"
+ #include "CvGameCoreUtils.h"
+ #include "CvCityAI.h"
+@@ -161,6 +162,7 @@ tbb::mutex jobMutex;
+ void CvCityAI::AI_assignWorkingPlots()
+ {
+ 	PROFILE_FUNC();
++	EconomyDiagnostics::Timer timer(getOwnerINLINE(), EconomyDiagnostics::STAFF);
+ 
+ 	if (isOccupation())
+ 	{
+@@ -4683,6 +4685,8 @@ void CvCityAI::AI_changeTradeBalance(YieldTypes eYield, int iAmount)
+ 	FAssertMsg(eYield < NUM_YIELD_TYPES, "Index out of bounds");
+ 
+ 	m_em_iTradeBalance.add(eYield, iAmount);
++	if (EconomyDiagnostics::recording)
++		EconomyDiagnostics::transfer(*this, eYield, iAmount);
+ }
+ 
+ int CvCityAI::AI_getYieldAdvantage(YieldTypes eYield) const
+diff --git a/Project Files/DLLSources/CvGame.cpp b/Project Files/DLLSources/CvGame.cpp
+index 18ceff29..6df98822 100644
+--- a/Project Files/DLLSources/CvGame.cpp	
++++ b/Project Files/DLLSources/CvGame.cpp	
+@@ -1,6 +1,7 @@
+ // game.cpp
+ 
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CvGameCoreUtils.h"
+ #include "CvGameCoreUtils.h"
+ #include "CvGame.h"
+@@ -485,6 +486,8 @@ void CvGame::uninit()
+ // Initializes data members that are serialized.
+ void CvGame::reset(HandicapTypes eHandicap, bool bConstructorCall)
+ {
++	if (!bConstructorCall)
++		EconomyDiagnostics::reset();
+ #ifndef CHECK_GLOBAL_CONSTANTS
+ 	GAME_IS_STARTING_UP = true;
+ #endif
+@@ -4265,7 +4268,20 @@ void CvGame::initScoreCalculation()
+ 
+ int CvGame::getAIAutoPlay() const
+ {
+-	return m_iAIAutoPlay;
++	return EconomyDiagnostics::observing() ? EconomyDiagnostics::observerTurns() : m_iAIAutoPlay;
++}
++
++
++// Mirror WTP's reload streams only on explicit single-player observer takeover.
++// Leave the map generator and the campaign's reload preference alone.
++void CvGame::seedObserver(int seed)
++{
++	if (seed <= 0 || !EconomyDiagnostics::observing() || isGameMultiPlayer())
++		return;
++	m_sorenRand.reseed(seed);
++	m_sorenRand.setSyncedStatus(true);
++	for (PlayerTypes p = FIRST_PLAYER; p < NUM_PLAYER_TYPES; ++p)
++		m_em_AsyncRand[p].init(seed % (52319761 + p * p));
+ }
+ 
+ 
+@@ -4277,11 +4293,14 @@ void CvGame::setAIAutoPlay(int iNewValue)
+ 
+ 	if (iOldValue != iNewValue)
+ 	{
+-		m_iAIAutoPlay = std::max(0, iNewValue);
++		// The native counter is serialized. A benchmark ends when the save is closed.
++		int& counter = EconomyDiagnostics::observing() ? EconomyDiagnostics::observerTurns() : m_iAIAutoPlay;
++		counter = std::max(0, iNewValue);
+ 		// Dale - AoD: AI Autoplay START
+ 
+ 		GET_PLAYER(getActivePlayer()).setDisableHuman((getAIAutoPlay() != 0));
+ 		GET_PLAYER(getActivePlayer()).updateHuman();
++		if (EconomyDiagnostics::recording) EconomyDiagnostics::controlChanged();
+ 
+ 		/*
+ 		if (getAIAutoPlay() > 0)
+@@ -4683,6 +4702,8 @@ void CvGame::setWinner(TeamTypes eNewWinner, VictoryTypes eNewVictory)
+ 				addReplayMessage(REPLAY_MESSAGE_MAJOR_EVENT, GET_TEAM(getWinner()).getLeaderID(), szBuffer, -1, -1, COLOR_HIGHLIGHT_TEXT);
+ 			}
+ 
++			if (EconomyDiagnostics::observing())
++				EconomyDiagnostics::observerCheckpoint(L"victory");
+ 			if ((getAIAutoPlay() > 0) || gDLL->GetAutorun())
+ 			{
+ 				setGameState(GAMESTATE_EXTENDED);
+diff --git a/Project Files/DLLSources/CvGame.h b/Project Files/DLLSources/CvGame.h
+index 694f4222..222e0d8b 100644
+--- a/Project Files/DLLSources/CvGame.h	
++++ b/Project Files/DLLSources/CvGame.h	
+@@ -314,6 +314,7 @@ public:
+ 	int getSorenRandNum(int iNum, const char* pszLog);
+ 	
+ 	int getAsyncRandom(int iNum);
++	void seedObserver(int seed);
+ 
+ 	void applyNetworkRandomAsync(PlayerTypes ePlayer);
+ 
+diff --git a/Project Files/DLLSources/CvPlayer.cpp b/Project Files/DLLSources/CvPlayer.cpp
+index b5c0e49a..4598153f 100644
+--- a/Project Files/DLLSources/CvPlayer.cpp	
++++ b/Project Files/DLLSources/CvPlayer.cpp	
+@@ -1,6 +1,7 @@
+ // player.cpp
+ 
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CvGlobals.h"
+ #include "CvArea.h"
+ #include "CvGameAI.h"
+@@ -8208,6 +8209,9 @@ void CvPlayer::setAlive(bool bNewValue)
+ 	else // coming alive or dying
+ 	{
+ 		m_bAlive = bNewValue;
++		// End the benchmark before WTP can revive the autoplay player.
++		if (!bNewValue && EconomyDiagnostics::observing() && getID() == GC.getGameINLINE().getActivePlayer())
++			EconomyDiagnostics::observerCheckpoint(L"eliminated");
+ 
+ 		// Report event to Python
+ 		gDLL->getEventReporterIFace()->setPlayerAlive(getID(), bNewValue);
+@@ -8653,6 +8657,17 @@ void CvPlayer::setTurnActive(bool bNewValue, bool bDoTurn)
+ 
+ 				if ((getID() == GC.getGameINLINE().getActivePlayer()) && (GC.getGameINLINE().getElapsedGameTurns() > 0))
+ 				{
++					// Sample at the same player's turn, even during WTP autoplay.
++					if (EconomyDiagnostics::observing())
++					{
++						const std::wstring message = EconomyDiagnostics::observerCheckpoint();
++						if (!message.empty())
++							gDLL->UI().addPlayerMessage(getID(), true, GC.getEVENT_MESSAGE_TIME(), message.c_str(), NULL, MESSAGE_TYPE_DISPLAY_ONLY);
++					}
++                    else if (EconomyDiagnostics::recording && !EconomyDiagnostics::ordinaryCheckpoint(false))
++                        gDLL->UI().addPlayerMessage(getID(), true, GC.getEVENT_MESSAGE_TIME(),
++                            L"Economy export failed. Sample retained for retry.", NULL, MESSAGE_TYPE_DISPLAY_ONLY);
++
+ 					if (GC.getGameINLINE().isNetworkMultiPlayer())
+ 					{
+ 						gDLL->UI().addPlayerMessage(getID(), true, GC.getEVENT_MESSAGE_TIME(), gDLL->getText("TXT_KEY_MISC_TURN_BEGINS").GetCString(), "AS2D_NEWTURN", MESSAGE_TYPE_DISPLAY_ONLY);
+diff --git a/Project Files/DLLSources/CvSelectionGroupAI.cpp b/Project Files/DLLSources/CvSelectionGroupAI.cpp
+index 228f8ffe..a6a5b2d7 100644
+--- a/Project Files/DLLSources/CvSelectionGroupAI.cpp	
++++ b/Project Files/DLLSources/CvSelectionGroupAI.cpp	
+@@ -1,6 +1,7 @@
+ // selectionGroupAI.cpp
+ 
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CvSelectionGroupAI.h"
+ #include "CvPlayerAI.h"
+ #include "CvMap.h"
+@@ -909,6 +910,31 @@ void CvSelectionGroupAI::processTradeRoute(CvTradeRoute* pRoute, std::map<IDInfo
+ bool CvSelectionGroupAI::AI_tradeRoutes()
+ {
+ 	PROFILE_FUNC();
++	EconomyDiagnostics::Timer timer(getOwnerINLINE(), EconomyDiagnostics::ROUTES);
++	// Control measures WTP calls in their original order, including repeated paths.
++	struct ObserverPath
++	{
++		bool operator()(bool reached) const
++		{
++			EconomyDiagnostics::RouteStats* stats = EconomyDiagnostics::routeStats;
++			if (stats)
++			{
++				++stats->requests;
++				++stats->searches;
++				if (!reached) ++stats->failed;
++			}
++			return reached;
++		}
++	} observePath;
++	EconomyDiagnostics::RouteStats* const stats = EconomyDiagnostics::routeStats;
++	const bool own = stats && stats->player == getOwnerINLINE();
++	const bool watching = own && stats->town >= 0;
++	const IDInfo watched(getOwnerINLINE(), watching ? stats->town : -1);
++	if (stats)
++	{
++		++stats->calls;
++		if (own) ++stats->ownCalls;
++	}
+ 
+ 	const IDInfo kEurope(getOwnerINLINE(), CvTradeRoute::EUROPE_CITY_ID);
+ 
+@@ -953,15 +979,20 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 	{
+ 		std::vector<CvTradeRoute*> aiRoutes;
+ 		kOwner.getTradeRoutes(aiRoutes);
++		if (stats) stats->candidates += int(aiRoutes.size());
+ 		for (uint i = 0; i < aiRoutes.size(); ++i)
+ 		{
+ 			CvTradeRoute* pRoute = aiRoutes[i];
++			EconomyDiagnostics::RouteTrace* trace = watching && pRoute->getDestinationCity() == watched ?
++				&stats->goods[pRoute->getYield()] : NULL;
++			if (trace) ++trace->listed;
+ 
+ 			// transport feeder - start - Nightinggale
+ 			CvCity* pDestinationCity = ::getCity(pRoute->getDestinationCity());
+ 			if (pDestinationCity != NULL && pDestinationCity->isAutoImportStopped(pRoute->getYield()))
+ 			{
+ 				// ignore trade routes where destination is using feeder service and is full
++				if (trace) ++trace->feeder;
+ 				continue;
+ 			}
+ 			// transport feeder - end - Nightinggale
+@@ -1002,9 +1033,11 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 	}
+ 	else //human or non-automate-full case: just uses the unit's routes but the same logic as above..can be refactored as a function
+ 	{
++		if (stats) stats->candidates += int(m_aTradeRoutes.size());
+ 		for (it = m_aTradeRoutes.begin(); it != m_aTradeRoutes.end(); ++it)
+ 		{
+ 			CvTradeRoute* pRoute = kOwner.getTradeRoute(*it);
++			if (watching && pRoute->getDestinationCity() == watched) ++stats->goods[pRoute->getYield()].listed;
+ 			CvCity* pSourceCity = ::getCity(pRoute->getSourceCity());
+ 			if (pSourceCity != NULL)
+ 			{
+@@ -1026,7 +1059,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 					{
+ 						// Due to the introduction of the large river feature, the area check may not be sufficient. This is the case
+ 						// if the source city is in a different area, connected by river fords \ ferry stations
+-						const bool res = generatePath(plot(), pSourceCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true);
++						const bool res = observePath(generatePath(plot(), pSourceCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true));
+ 
+ 						if (res)
+ 						{
+@@ -1089,6 +1122,11 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 
+ 	std::fill(aiYieldsLoaded, aiYieldsLoaded + NUM_YIELD_TYPES, 0);
+ 	const bool bNoCargo = (AI_getYieldsLoaded(aiYieldsLoaded) == 0);
++	if (stats)
++	{
++		stats->eligible += int(routes.size());
++		if (own && bNoCargo && !hasCargo() && !isFull()) ++stats->ownEmpty;
++	}
+ 
+ 	if (!bNoCargo)
+ 	{
+@@ -1105,7 +1143,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 				if(pDestinationCity != NULL && pDestinationCity->getMaxImportAmount(eYield) > 0)
+ 				{
+ 					int turnsToReach = 0;
+-					generatePath(plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReach);
++					observePath(generatePath(plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReach));
+ 					yieldsToUnload = std::min(yieldsToUnload, estimateYieldsToLoad(pDestinationCity, 9999, eYield, turnsToReach, 0));
+ 				}
+ 				//int iRouteValue = kOwner.AI_transferYieldValue(routes[i]->getDestinationCity(), routes[i]->getYield(), aiYieldsLoaded[routes[i]->getYield()]);
+@@ -1131,6 +1169,9 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 	for (uint i = 0; i < routes.size(); ++i)
+ 	{
+ 		CvCity* pSourceCity = ::getCity(routes[i]->getSourceCity());
++		EconomyDiagnostics::RouteTrace* trace = watching && routes[i]->getDestinationCity() == watched ?
++			&stats->goods[routes[i]->getYield()] : NULL;
++		if (trace) ++trace->eligible;
+ 
+ 		if ((pSourceCity != NULL) && (bNoCargo || (cityValues[routes[i]->getSourceCity()] > 0)))
+ 		{
+@@ -1140,17 +1181,21 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 			// transport feeder - start - Nightinggale
+ 			//int iAmount = pSourceCity->getYieldStored(eYield) - pSourceCity->getMaintainLevel(eYield);
+ 			int iAmount = pSourceCity->getYieldStored(eYield) - pSourceCity->getAutoMaintainThreshold(eYield);
++			const bool surplus = iAmount > 0;
+ 			// transport feeder - end - Nightinggale
+ 			// R&R mod, vetiarvind, max yield import limit - start
+ 			if(pDestinationCity != NULL && pDestinationCity->getMaxImportAmount(eYield) > 0)
+ 			{
+ 				int turnsToReachToSource = 0, turnsToReachFromSourceToDest = 0;
+-				const bool bSourceOk = generatePath(pSourceCity->plot(), plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReachToSource);
+-				const bool bDestOk = generatePath(pSourceCity->plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReachFromSourceToDest);
++				const bool bSourceOk = observePath(generatePath(pSourceCity->plot(), plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReachToSource));
++				const bool bDestOk = observePath(generatePath(pSourceCity->plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReachFromSourceToDest));
+ 
+ 				if (!(bSourceOk && bDestOk))
++				{
++					if (trace) ++trace->noPath;
+ 					// We require both of these paths to be valid. If not, we skip this route
+ 					continue;
++				}
+ 
+ 				// At least one destination is reachable
+ 				bNoRoute = false;
+@@ -1185,6 +1230,12 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 			// R&R mod, vetiarvind, max yield import limit - end
+ 			if (iAmount > 0)
+ 			{
++				if (stats) ++stats->scored;
++				if (trace)
++				{
++					++trace->scored;
++					if (pSourceCity == pPlotCity) ++trace->atSource;
++				}
+ 
+ 				int iExportValue = kOwner.AI_transferYieldValue(routes[i]->getSourceCity(), routes[i]->getYield(), -iAmount);
+ 				int iImportValue = kOwner.AI_transferYieldValue(routes[i]->getDestinationCity(), routes[i]->getYield(), iAmount);
+@@ -1202,7 +1253,13 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 
+ 				routeValues[i] = iRouteValue;
+ 			}
++			else if (trace)
++			{
++				if (surplus) ++trace->noRoom;
++				else ++trace->protectedStock;
++			}
+ 		}
++		else if (trace) ++trace->busy;
+ 	}
+ 
+ 	// We bail if there's not a single viable destination
+@@ -1235,7 +1292,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 				CvPlot* pDestinationCityPlot = pCity->plot();
+ 
+ 				int iTurns;
+-				if (generatePath(plot(), pDestinationCityPlot, (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &iTurns))
++				if (observePath(generatePath(plot(), pDestinationCityPlot, (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &iTurns)))
+ 				// TAC - Trade Routes Advisor - koma13 - END
+ 				{
+ 					iValue /= 1 + kOwner.AI_plotTargetMissionAIs(pDestinationCityPlot, MISSIONAI_TRANSPORT, this, 0);
+@@ -1311,6 +1368,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 				{
+ 					const CvCity* pDestinationCity = ::getCity(routes[i]->getDestinationCity());
+ 					const YieldTypes eYield = routes[i]->getYield();
++					if (watching && kBestDestination == watched) ++stats->goods[eYield].selected;
+ 
+ 					// transport feeder - start - Nightinggale
+ 					//int iAmount = pSourceCity->getYieldStored(eYield) - pSourceCity->getMaintainLevel(eYield);
+@@ -1325,7 +1383,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 					{
+ 						int turnsToReach = 0;
+ 						iOriginalAmount = iAmount = std::min(GC.getGameINLINE().getCargoYieldCapacity(), iAmount);
+-						const bool r1 = generatePath(pSourceCity->plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReach);
++						const bool r1 = observePath(generatePath(pSourceCity->plot(), pDestinationCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &turnsToReach));
+ 						FAssertMsg(r1, "Path must be valid!");
+ 						// Erik: If the destination can be reached in the same turn, subtract a turn
+ 						turnsToReach = std::max(0, turnsToReach - 1);
+@@ -1373,6 +1431,18 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 
+ 							// R&R mod, vetiarvind, max yield import limit - end
+ 							aiYieldsLoaded[routes[iBestRoute]->getYield()] += loaded;
++							if (watching && kBestDestination == watched)
++							{
++								EconomyDiagnostics::RouteTrace& outcome = stats->goods[routes[iBestRoute]->getYield()];
++								if (loaded > 0) outcome.loaded += loaded;
++								else ++outcome.rejected;
++							}
++							if (EconomyDiagnostics::recording && loaded > 0 && kBestDestination != kEurope)
++							{
++								CvCity* destination = ::getCity(kBestDestination);
++								if (destination && destination->getOwnerINLINE() == getOwnerINLINE())
++									EconomyDiagnostics::routeDispatch(*destination, routes[iBestRoute]->getYield(), loaded);
++							}
+ 							break;
+ 						}
+ 					}
+@@ -1394,7 +1464,7 @@ bool CvSelectionGroupAI::AI_tradeRoutes()
+ 		{
+ 			// check that the city is reachable
+ 			int iTurns = 0;
+-			if (!generatePath(plot(), pCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &iTurns))
++			if (!observePath(generatePath(plot(), pCity->plot(), (bIgnoreDanger ? MOVE_IGNORE_DANGER : MOVE_NO_ENEMY_TERRITORY), true, &iTurns)))
+ 			{
+ 				// no path. Bail out instead of trying to add a movement command
+ 				// if the command to move is given, then movement will fail and this function is called again
+diff --git a/Project Files/DLLSources/CyGameInterface3.cpp b/Project Files/DLLSources/CyGameInterface3.cpp
+index 4e7f0f87..901af694 100644
+--- a/Project Files/DLLSources/CyGameInterface3.cpp	
++++ b/Project Files/DLLSources/CyGameInterface3.cpp	
+@@ -1,4 +1,5 @@
+ #include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
+ #include "CyGame.h"
+ #include "CvRandom.h"
+ #include "CyCity.h"
+@@ -15,6 +16,9 @@ void CyGamePythonInterface3(python::class_<CyGame>& x)
+ 	OutputDebugString("Python Extension Module - CyGamePythonInterface3\n");
+ 
+ 	x
++		.def("economyReport", &EconomyDiagnostics::report)
++		.def("observerRun", &EconomyDiagnostics::observerRun)
++		.def("startObserver", &EconomyDiagnostics::startObserver)
+ 		.def("saveReplay", &CyGame::saveReplay)
+ 		.def("addPlayer", &CyGame::addPlayer, "void (int eNewPlayer, int eLeader, int eCiv)")
+ 		.def("setPlotExtraYield", &CyGame::setPlotExtraYield, "void (int iX, int iY, int /*YieldTypes*/ eYield, int iExtraYield)")
+diff --git a/Project Files/DLLSources/EconomyDiagnostics.cpp b/Project Files/DLLSources/EconomyDiagnostics.cpp
+new file mode 100644
+index 00000000..a62f56f3
+--- /dev/null
++++ b/Project Files/DLLSources/EconomyDiagnostics.cpp	
+@@ -0,0 +1,1078 @@
++#include "CvGameCoreDLL.h"
++#include "EconomyDiagnostics.h"
++#include "CvSelectionGroup.h"
++#include "CvPlot.h"
++#include "WorkshopYields.h"
++#include "TBB.h"
++
++namespace EconomyDiagnostics
++{
++    bool recording = false;
++    typedef __int64 Count;
++
++    struct Goods
++    {
++        Count arrivals, departures, used, market, waste, workshopDispatch;
++        Count produced, routeDispatch, marketGold, clearance, clearanceGold, forced, forcedGold;
++        int opening, inbound, closing;
++        Goods() : arrivals(0), departures(0), used(0), market(0), waste(0), workshopDispatch(0),
++                  produced(0), routeDispatch(0), marketGold(0), clearance(0), clearanceGold(0),
++                  forced(0), forcedGold(0), opening(0), inbound(0), closing(0) {}
++    };
++
++    struct Sample
++    {
++        int passes;
++        bool hasOpening, hasClosing;
++        std::map<int, Goods> goods;
++        int meals, low, empty, shortages, firstShort;
++        Count missing;
++        // Freeze both real passes on the first missed ration of an observer window.
++        int yieldNet, yieldUse, preGrowth, growthNet, shortPop;
++        Count shortIn, shortOut;
++        Sample() : passes(0), hasOpening(false), hasClosing(false),
++                   meals(0), low(0), empty(0), shortages(0), firstShort(-1), missing(0),
++                   yieldNet(0), yieldUse(0), preGrowth(0), growthNet(0), shortPop(0), shortIn(0), shortOut(0) {}
++    };
++
++    struct Timing
++    {
++        Count ticks;
++        int calls;
++        Timing() : ticks(0), calls(0) {}
++    };
++
++    struct StaffTotals
++    {
++        Count ticks, prepare, placement, exchange;
++        int calls, unlocked, trials, rows, parallel, attempts;
++        StaffTotals() : ticks(0), prepare(0), placement(0), exchange(0), calls(0),
++            unlocked(0), trials(0), rows(0), parallel(0), attempts(0) {}
++    };
++
++    typedef std::pair<int, int> Key;
++    struct History
++    {
++        int first, last;
++        std::map<Key, Sample> cities;
++        std::map<Key, Timing> times;
++        std::map<Key, StaffTotals> staff;
++        std::map<int, int> portStops;
++        History() : first(-1), last(-1) {}
++        void swap(History& other)
++        {
++            std::swap(first, other.first);
++            std::swap(last, other.last);
++            cities.swap(other.cities);
++            times.swap(other.times);
++            staff.swap(other.staff);
++            portStops.swap(other.portStops);
++        }
++    };
++
++    struct Observer
++    {
++        std::wstring folder, status;
++        int until, remaining;
++        DWORD boundaryTime, elapsed;
++        int lastTurn, player, town;
++        unsigned long rng;
++        std::wstring details;
++        RouteStats routes;
++        bool resume;
++        History previous;
++        Observer() : until(-1), remaining(0), boundaryTime(0), elapsed(0),
++            lastTurn(-1), player(-1), town(-1), rng(0), routes(), resume(false) {}
++    };
++    static Observer observer;
++    RouteStats* routeStats = NULL;
++
++    bool observing()
++    {
++        return observer.until >= 0;
++    }
++
++    int& observerTurns()
++    {
++        return observer.remaining;
++    }
++
++    static History& history()
++    {
++        static History observations;
++        return observations;
++    }
++
++
++    // Local provenance only. No IDs, consent, network or file history in the save.
++    static Count loadTime, sessionTime, opened;
++    static int original = -1, control = 0, fixedSeed = 0;
++    static Count fileTime()
++    {
++        FILETIME ft;
++        GetSystemTimeAsFileTime(&ft);
++        return (Count(ft.dwHighDateTime) << 32) + ft.dwLowDateTime;
++    }
++
++    void controlChanged()
++    {
++        if (recording && !observing() && original != -1)
++        {
++            if (GC.getGameINLINE().getActivePlayer() != original) control |= 4;
++            else control |= GET_PLAYER((PlayerTypes)original).isHuman() ? 1 : 2;
++        }
++    }
++
++    void reset()
++    {
++        loadTime = sessionTime = 0;
++        routeStats = NULL;
++        observer = Observer();
++        recording = false;
++        history() = History();
++    }
++
++    static std::wstring reportFolder()
++    {
++        wchar_t home[MAX_PATH];
++        DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
++        if (!n || n >= MAX_PATH - 80) return L"";
++        return std::wstring(home) + L"\\TES Reports";
++    }
++
++    static void boundary(bool opening);
++
++    static void stopSample()
++    {
++        boundary(false);
++        history().last = GC.getGameINLINE().getGameTurn();
++        recording = false;
++    }
++
++    static void startSample()
++    {
++        recording = false;
++        history() = History();
++        history().first = GC.getGameINLINE().getGameTurn();
++        if (!loadTime) loadTime = fileTime();
++        opened = fileTime();
++        if (!sessionTime) sessionTime = opened;
++        original = GC.getGameINLINE().getActivePlayer();
++        control = observing() ? 2 : 0;
++        boundary(true);
++        recording = true;
++        controlChanged();
++    }
++
++    static Key id(const CvCity& c) { return Key(c.getOwnerINLINE(), c.getID()); }
++
++    static bool warehouse(YieldTypes y)
++    {
++        const CvYieldInfo& info = GC.getYieldInfo(y);
++        return info.isCargo() && !info.isIgnoredForStorageCapacity();
++    }
++
++    // These hooks run during serial city updates and actual cargo transfers.
++    void production(const CvCity& c, const int* used, const int* net)
++    {
++        Sample& s = history().cities[id(c)];
++        ++s.passes;
++        if (observing() && !s.shortages)
++        {
++            s.yieldNet = net[YIELD_FOOD];
++            s.yieldUse = used[YIELD_FOOD];
++        }
++        // The resolved net includes constrained output, modifiers and herd growth.
++        // Observe it before the market deducts its share. No second yield calculation.
++        for (YieldTypes y = FIRST_YIELD; y < NUM_YIELD_TYPES; ++y)
++        {
++            if (!used[y] && !net[y]) continue;
++            const bool stored = warehouse(y);
++            if (!used[y] && !stored) continue;
++            Goods& g = s.goods[y];
++            g.used += used[y];
++            if (stored) g.produced += Count(net[y]) + used[y];
++        }
++    }
++
++    // Food is settled in doGrowth, separately from warehouse goods.
++    // A town finishing on exactly zero still covered this turn's use.
++    void foodBalance(const CvCity& c, int balance, int change)
++    {
++        Sample& s = history().cities[id(c)];
++        if (!s.meals || balance < s.low)
++            s.low = balance;
++        ++s.meals;
++        if (balance == 0)
++            ++s.empty;
++        else if (balance < 0)
++        {
++            if (!s.shortages)
++            {
++                s.firstShort = GC.getGameINLINE().getGameTurn();
++                if (observing())
++                {
++                    s.preGrowth = balance - change;
++                    s.growthNet = change;
++                    s.shortPop = c.getPopulation();
++                    const Goods& g = s.goods[YIELD_FOOD];
++                    s.shortIn = g.arrivals;
++                    s.shortOut = g.departures;
++                }
++            }
++            ++s.shortages;
++            s.missing -= balance;
++        }
++    }
++
++    void transfer(const CvCity& c, YieldTypes y, int change)
++    {
++        Goods& g = history().cities[id(c)].goods[y];
++        if (change > 0) g.arrivals += change;
++        else g.departures -= change;
++    }
++
++    // A pickup is a new commitment, not an inventory gain at the receiving town.
++    void routeDispatch(const CvCity& c, YieldTypes y, int amount)
++    {
++        if (warehouse(y)) history().cities[id(c)].goods[y].routeDispatch += amount;
++    }
++
++    // Actual over-capacity pickups, keyed to the intended destination.
++    // These are a subset of departures, not confirmed arrivals.
++    void workshopDispatch(const CvCity& c, YieldTypes y, int amount)
++    {
++        history().cities[id(c)].goods[y].workshopDispatch += amount;
++    }
++
++    void portStop(PlayerTypes owner)
++    {
++        ++history().portStops[owner];
++    }
++
++    void removal(const CvCity& c, YieldTypes y, int amount, Removal kind, int gold)
++    {
++        Goods& g = history().cities[id(c)].goods[y];
++        switch (kind)
++        {
++        case DOMESTIC_SALE: g.market += amount; g.marketGold += gold; break;
++        case THRESHOLD_SALE: g.clearance += amount; g.clearanceGold += gold; break;
++        case FORCED_SALE: g.forced += amount; g.forcedGold += gold; break;
++        case UNPAID_LOSS: g.waste += amount; break;
++        }
++    }
++
++    static tbb::mutex timingLock;
++    Timer::Timer(PlayerTypes player, Decision which, int cityID) :
++        owner(NO_PLAYER), decision(which), city(cityID)
++    {
++        if (!recording || !QueryPerformanceCounter(&start))
++            return;
++        owner = player;
++        if (city >= 0)
++        {
++            queued.QuadPart = assigned.QuadPart = finished.QuadPart = 0;
++            unlocked = trials = rows = parallel = attempts = 0;
++        }
++    }
++
++    void Timer::queueReady(int workers)
++    {
++        if (owner == NO_PLAYER) return;
++        unlocked = workers;
++        QueryPerformanceCounter(&queued);
++    }
++
++    void Timer::jobsAssigned(int placements)
++    {
++        if (owner == NO_PLAYER) return;
++        trials = placements;
++        QueryPerformanceCounter(&assigned);
++    }
++
++    void Timer::exchangesDone(int searches, int scheduled, int swaps)
++    {
++        if (owner == NO_PLAYER) return;
++        rows = searches;
++        parallel = scheduled;
++        attempts = swaps;
++        QueryPerformanceCounter(&finished);
++    }
++
++    Timer::~Timer()
++    {
++        if (owner == NO_PLAYER) return;
++        LARGE_INTEGER end;
++        if (!QueryPerformanceCounter(&end)) return;
++        timingLock.lock();
++        Timing& t = history().times[Key(owner, decision)];
++        t.ticks += end.QuadPart - start.QuadPart;
++        ++t.calls;
++        // Merge task-local totals once, under the existing recorder lock.
++        if (decision == STAFF && city >= 0)
++        {
++            StaffTotals& a = history().staff[Key(owner, city)];
++            ++a.calls;
++            a.ticks += end.QuadPart - start.QuadPart;
++            if (queued.QuadPart >= start.QuadPart)
++                a.prepare += queued.QuadPart - start.QuadPart;
++            if (queued.QuadPart && assigned.QuadPart >= queued.QuadPart)
++                a.placement += assigned.QuadPart - queued.QuadPart;
++            if (assigned.QuadPart && finished.QuadPart >= assigned.QuadPart)
++                a.exchange += finished.QuadPart - assigned.QuadPart;
++            a.unlocked += unlocked;
++            a.trials += trials;
++            a.rows += rows;
++            a.parallel += parallel;
++            a.attempts += attempts;
++        }
++        timingLock.unlock();
++    }
++
++    // TSV is also the on-demand interface to the advisor. Keep free text in
++    // one cell, even for renamed cities, and neutralise spreadsheet formulas.
++    static std::wstring label(std::wstring text)
++    {
++        for (size_t i = 0; i < text.size(); ++i)
++            if (text[i] < 32 || text[i] == L'"' || text[i] == 0x85 || text[i] == 0x2028 || text[i] == 0x2029) text[i] = L' ';
++        size_t first = text.find_first_not_of(L' ');
++        if (first != std::wstring::npos && wcschr(L"=+-@", text[first]))
++            text.insert(0, L"'");
++        return text;
++    }
++
++    static std::wstring number(Count n)
++    {
++        wchar_t buf[32];
++        _i64tow(n, buf, 10);
++        return buf;
++    }
++
++    enum Column
++    {
++        COL_KIND, COL_TURN, COL_SCOPE, COL_OWNER, COL_NATION, COL_CITY_ID, COL_X_POS, COL_Y_POS, COL_FOUNDED, COL_CITY, COL_CODE, COL_ITEM,
++        COL_POP, COL_ACTIVE, COL_IDLE_EXPERTS, COL_OPEN_SLOTS, COL_OCCUPIED, COL_STORAGE, COL_CAPACITY, COL_FOOD, COL_FOOD_NET, COL_VALUE,
++        COL_STOCK, COL_GROSS, COL_USE, COL_NET, COL_GAP, COL_BLOCKED, COL_INBOUND, COL_RESERVE, COL_IMPORTING, COL_EXPORTING,
++        COL_SEATS, COL_FILLED, COL_START, COL_END_TURN, COL_RECORDING, COL_PASSES, COL_ARRIVALS, COL_DEPARTURES, COL_CONSUMED,
++        COL_MARKET, COL_OVERFLOW, COL_WASTE, COL_STAFF_CALLS, COL_STAFF_US, COL_ROUTE_CALLS, COL_ROUTE_US,
++        COL_WORKSHOP_DISPATCH, COL_PORT_STOPS,
++        COL_OPENING_STOCK, COL_OPENING_INBOUND, COL_CLOSING_STOCK, COL_PRODUCED, COL_ROUTE_DISPATCH,
++        COL_MARKET_GOLD, COL_CLEARANCE_SALE, COL_CLEARANCE_GOLD, COL_FORCED_SALE, COL_FORCED_GOLD,
++        COL_RESIDUAL, COL_STAFF_RUNS, COL_STAFF_TOTAL_US, COL_PREPARE_US, COL_PLACEMENT_US, COL_EXCHANGE_US,
++        COL_UNLOCKED, COL_JOB_TRIALS, COL_SWAP_ROWS, COL_PARALLEL_ROWS, COL_SWAP_ATTEMPTS,
++        COL_BATCH_CALLS, COL_BATCH_US, COL_FOUND_CALLS, COL_FOUND_US, COL_STRATEGY_CALLS, COL_STRATEGY_US,
++        COL_MEALS, COL_LOW, COL_EMPTY, COL_SHORTAGES, COL_FIRST_SHORT, COL_MISSING,
++        COL_SHORT_POP, COL_YIELD_NET, COL_YIELD_USE, COL_PRE_GROWTH, COL_GROWTH_NET, COL_SHORT_IN, COL_SHORT_OUT, COL_COLUMNS
++    };
++
++    struct Row
++    {
++        std::wstring cell[COL_COLUMNS];
++        void append(std::wstring& out) const
++        {
++            for (int i = 0; i < COL_COLUMNS; ++i)
++            {
++                if (i) out += L'\t';
++                out += cell[i];
++            }
++            out += L'\n';
++        }
++    };
++
++    static void timing(Row& row, int owner, Decision d, int col)
++    {
++        LARGE_INTEGER frequency;
++        if (!QueryPerformanceFrequency(&frequency) || !frequency.QuadPart) return;
++        const Timing& t = history().times[Key(owner, d)];
++        row.cell[col] = number(t.calls);
++        row.cell[col + 1] = number(Count(double(t.ticks) * 1000000.0 / frequency.QuadPart));
++    }
++
++    static void staffDetail(Row& row, const CvCity& c)
++    {
++        if (history().first < 0) return;
++        std::map<Key, StaffTotals>::const_iterator it = history().staff.find(id(c));
++        const StaffTotals empty;
++        const StaffTotals& s = it == history().staff.end() ? empty : it->second;
++        row.cell[COL_STAFF_RUNS] = number(s.calls);
++        row.cell[COL_UNLOCKED] = number(s.unlocked);
++        row.cell[COL_JOB_TRIALS] = number(s.trials);
++        row.cell[COL_SWAP_ROWS] = number(s.rows);
++        row.cell[COL_PARALLEL_ROWS] = number(s.parallel);
++        row.cell[COL_SWAP_ATTEMPTS] = number(s.attempts);
++        LARGE_INTEGER frequency;
++        if (!QueryPerformanceFrequency(&frequency) || !frequency.QuadPart) return;
++        const double us = 1000000.0 / frequency.QuadPart;
++        row.cell[COL_STAFF_TOTAL_US] = number(Count(double(s.ticks) * us));
++        row.cell[COL_PREPARE_US] = number(Count(double(s.prepare) * us));
++        row.cell[COL_PLACEMENT_US] = number(Count(double(s.placement) * us));
++        row.cell[COL_EXCHANGE_US] = number(Count(double(s.exchange) * us));
++    }
++
++    static bool eligible(CvPlayer& player)
++    {
++        return player.isAlive() && !player.isEurope() && !player.isNative() && player.getNumCities();
++    }
++
++    static CvCity* inbound(CvUnit& unit, PlayerTypes owner)
++    {
++        if (unit.getYield() == NO_YIELD || unit.getYieldStored() <= 0) return NULL;
++        CvUnit* carrier = unit.getTransportUnit();
++        CvSelectionGroup* group = carrier ? carrier->getGroup() : NULL;
++        if (!group || (group->AI_getMissionAIType() != MISSIONAI_TRANSPORT &&
++            group->AI_getMissionAIType() != MISSIONAI_TRANSPORT_SEA)) return NULL;
++        CvPlot* plot = group->AI_getMissionAIPlot();
++        CvCity* dest = plot ? plot->getPlotCity() : NULL;
++        return dest && dest->getOwnerINLINE() == owner ? dest : NULL;
++    }
++
++    // Only at start and manual stop. A sparse zero is known only if this town
++    // existed at that boundary. Exports after Stop can have newer live stocks.
++    static void boundary(bool opening)
++    {
++        for (int p = 0; p < MAX_PLAYERS; ++p)
++        {
++            CvPlayer& player = GET_PLAYER((PlayerTypes)p);
++            if (!eligible(player)) continue;
++            int it;
++            for (CvCity* c = player.firstCity(&it); c; c = player.nextCity(&it))
++            {
++                Sample& sample = history().cities[id(*c)];
++                if (opening) sample.hasOpening = true;
++                else sample.hasClosing = true;
++                for (YieldTypes y = FIRST_YIELD; y < NUM_YIELD_TYPES; ++y)
++                {
++                    if (!warehouse(y)) continue;
++                    const int stock = c->getYieldStored(y);
++                    if (!stock) continue;
++                    if (opening) sample.goods[y].opening = stock;
++                    else sample.goods[y].closing = stock;
++                }
++            }
++            if (!opening) continue;
++            for (CvUnit* u = player.firstUnit(&it); u; u = player.nextUnit(&it))
++            {
++                CvCity* dest = inbound(*u, player.getID());
++                if (dest && warehouse(u->getYield()))
++                    history().cities[id(*dest)].goods[u->getYield()].inbound += u->getYieldStored();
++            }
++        }
++    }
++
++    // One scan per player. This is cargo on a mission to town, not a promise
++    // that every item will be unloaded. No path generation or AI re-evaluation.
++    typedef std::map<Key, int> Cargo;
++    static void fleet(CvPlayer& player, Row row, Cargo& cargo, std::wstring& out)
++    {
++        int filled = 0, seats = 0, it;
++        for (CvUnit* u = player.firstUnit(&it); u; u = player.nextUnit(&it))
++        {
++            if (u->cargoSpace() > 0)
++            {
++                seats += u->cargoSpace();
++                filled += u->getCargo();
++            }
++            CvCity* dest = inbound(*u, player.getID());
++            if (dest) cargo[Key(dest->getID(), u->getYield())] += u->getYieldStored();
++        }
++        row.cell[COL_KIND] = L"fleet";
++        row.cell[COL_SEATS] = number(seats);
++        row.cell[COL_FILLED] = number(filled);
++        if (history().first >= 0)
++        {
++            timing(row, player.getID(), STAFF, COL_STAFF_CALLS);
++            timing(row, player.getID(), ROUTES, COL_ROUTE_CALLS);
++        }
++        row.append(out);
++    }
++
++    struct Posts
++    {
++        int workers, slots;
++        Posts() : workers(0), slots(0) {}
++    };
++
++    static void colony(const CvCity& c, Row base, const Cargo& cargo,
++                       const std::set<int>& experts, bool compact, std::wstring& out)
++    {
++        base.cell[COL_CITY_ID] = number(c.getID());
++        base.cell[COL_X_POS] = number(c.getX_INLINE());
++        base.cell[COL_Y_POS] = number(c.getY_INLINE());
++        base.cell[COL_FOUNDED] = number(c.getGameTurnFounded());
++        base.cell[COL_CITY] = label(c.getName());
++        const bool observed = history().first >= 0;
++        Sample empty;
++        const Sample& sample = observed ? history().cities[id(c)] : empty;
++        if (observed) base.cell[COL_PASSES] = number(sample.passes);
++
++        int net[NUM_YIELD_TYPES], made[NUM_YIELD_TYPES], used[NUM_YIELD_TYPES];
++        int gap[NUM_YIELD_TYPES] = {0}, blocked[NUM_YIELD_TYPES] = {0};
++        c.calculateNetYields(net, made, used);
++        int active = 0, idle = 0, open = 0;
++        Count value = 0;
++        std::map<int, Posts> posts;
++        std::map<int, int> idleTypes;
++        WorkshopYields::IndoorOutput milk;
++        for (int i = 0; i < c.getPopulation(); ++i)
++        {
++            const CvUnit* u = c.getPopulationUnitByIndex(i);
++            if (!u) continue;
++            bool works = false;
++            const ProfessionTypes job = u->getProfession();
++            if (job != NO_PROFESSION)
++            {
++                const CvProfessionInfo& info = GC.getProfessionInfo(job);
++                if (!info.isWorkPlot() && info.getSpecialBuilding() != NO_SPECIALBUILDING)
++                    ++posts[info.getSpecialBuilding()].workers;
++                if (!c.isOccupation() && info.getNumYieldsProduced() > 0)
++                {
++                    CvPlot* plot = info.isWorkPlot() ? c.getPlotWorkedByUnit(u) : NULL;
++                    const YieldTypes herd = WorkshopYields::returnedInput(info);
++                    for (int j = 0; j < info.getNumYieldsProduced(); ++j)
++                    {
++                        const YieldTypes y = (YieldTypes)info.getYieldsProduced(j);
++                        if (y == NO_YIELD || y == herd) continue;
++                        if (info.isWorkPlot())
++                            works |= plot && plot->getYield(y) > 0;
++                        else
++                        {
++                            const int amount = milk.addWorker(c, *u, info, y);
++                            if (herd != NO_YIELD)
++                            {
++                                const int shortfall = std::max(0, c.getProfessionOutput(job, u) - amount);
++                                gap[herd] += shortfall;
++                                blocked[y] += shortfall;
++                            }
++                            works |= amount > 0 && made[y] > 0;
++                        }
++                    }
++                }
++            }
++            if (works) ++active;
++            else if (experts.count(u->getUnitClassType()))
++            {
++                ++idle;
++                ++idleTypes[u->getUnitType()];
++            }
++        }
++
++        for (std::map<int,int>::iterator i = idleTypes.begin(); i != idleTypes.end(); ++i)
++        {
++            Row detail = base;
++            const CvUnitInfo& info = GC.getUnitInfo((UnitTypes)i->first);
++            detail.cell[COL_KIND] = L"expert";
++            detail.cell[COL_CODE] = CvWString(info.getType());
++            detail.cell[COL_ITEM] = label(info.getDescription());
++            detail.cell[COL_IDLE_EXPERTS] = number(i->second);
++            detail.append(out);
++        }
++
++        // Recipes sharing a workshop draw from the same pool of seats.
++        for (BuildingTypes b = FIRST_BUILDING; b < NUM_BUILDING_TYPES; ++b)
++        {
++            const CvBuildingInfo& info = GC.getBuildingInfo(b);
++            if (info.getMaxWorkers() > 0 && info.getSpecialBuildingType() != NO_SPECIALBUILDING && c.isHasBuilding(b))
++                posts[info.getSpecialBuildingType()].slots += info.getMaxWorkers();
++        }
++        for (std::map<int,Posts>::iterator i = posts.begin(); i != posts.end(); ++i)
++        {
++            Row detail = base;
++            const CvSpecialBuildingInfo& info = GC.getSpecialBuildingInfo((SpecialBuildingTypes)i->first);
++            const int freeSlots = std::max(0, i->second.slots - i->second.workers);
++            open += freeSlots;
++            if (compact && !freeSlots) continue;
++            detail.cell[COL_KIND] = L"facility";
++            detail.cell[COL_CODE] = CvWString(info.getType());
++            detail.cell[COL_ITEM] = label(info.getDescription());
++            detail.cell[COL_OPEN_SLOTS] = number(freeSlots);
++            detail.cell[COL_SEATS] = number(i->second.slots);
++            detail.cell[COL_FILLED] = number(i->second.workers);
++            detail.append(out);
++        }
++
++        for (YieldTypes y = FIRST_YIELD; y < NUM_YIELD_TYPES; ++y)
++        {
++            const CvYieldInfo& info = GC.getYieldInfo(y);
++            const int gross = net[y] + used[y];
++            const int stock = c.getYieldStored(y);
++            gap[y] += std::max(0, c.getRawYieldConsumed(y) - stock - gross);
++            blocked[y] += std::max(0, c.yields().getBaseRawYieldProduced(y) - made[y]);
++            if (info.isCargo())
++            {
++                int production = net[y];
++                if (y == YIELD_FOOD && !c.isOccupation()) production += c.foodConsumption();
++                value += Count(production) * std::max(0, int(info.price(FIRST_TRADELOCATION).buyLow));
++            }
++            Cargo::const_iterator load = cargo.find(Key(c.getID(), y));
++            const int reserve = info.isCargo() ? std::max(c.getMaintainLevel(y), c.getAutoMaintainThreshold(y)) : 0;
++            const bool imports = info.isCargo() && c.isImport(y);
++            const bool exports = info.isCargo() && c.isExport(y);
++            // Avoid building thousands of empty dictionaries in the 32-bit game.
++            // The file always contains the complete matrix, including zeroes.
++            if (compact && !stock && !gross && !used[y] && !gap[y] && !blocked[y] &&
++                !reserve && !imports && !exports && load == cargo.end() && !sample.goods.count(y))
++                continue;
++            Row detail = base;
++            detail.cell[COL_KIND] = L"yield";
++            detail.cell[COL_CODE] = CvWString(info.getType());
++            detail.cell[COL_ITEM] = label(info.getDescription());
++            detail.cell[COL_STOCK] = number(stock);
++            detail.cell[COL_GROSS] = number(gross);
++            detail.cell[COL_USE] = number(used[y]);
++            detail.cell[COL_NET] = number(net[y]);
++            detail.cell[COL_GAP] = number(gap[y]);
++            detail.cell[COL_BLOCKED] = number(blocked[y]);
++            detail.cell[COL_INBOUND] = number(load == cargo.end() ? 0 : load->second);
++            if (info.isCargo())
++            {
++                detail.cell[COL_RESERVE] = number(reserve);
++                detail.cell[COL_IMPORTING] = number(imports);
++                detail.cell[COL_EXPORTING] = number(exports);
++            }
++            if (observed)
++            {
++                std::map<int,Goods>::const_iterator pos = sample.goods.find(y);
++                const Goods zero;
++                const Goods& g = pos == sample.goods.end() ? zero : pos->second;
++                detail.cell[COL_ARRIVALS] = number(g.arrivals);
++                detail.cell[COL_DEPARTURES] = number(g.departures);
++                detail.cell[COL_CONSUMED] = number(g.used);
++                detail.cell[COL_MARKET] = number(g.market);
++                detail.cell[COL_OVERFLOW] = number(g.clearance + g.forced);
++                detail.cell[COL_WASTE] = number(g.waste);
++                if (warehouse(y) && (recording || sample.hasClosing))
++                {
++                    const Count closing = recording ? stock : g.closing;
++                    detail.cell[COL_CLOSING_STOCK] = number(closing);
++                    detail.cell[COL_PRODUCED] = number(g.produced);
++                    detail.cell[COL_ROUTE_DISPATCH] = number(g.routeDispatch);
++                    detail.cell[COL_MARKET_GOLD] = number(g.marketGold);
++                    detail.cell[COL_CLEARANCE_SALE] = number(g.clearance);
++                    detail.cell[COL_CLEARANCE_GOLD] = number(g.clearanceGold);
++                    detail.cell[COL_FORCED_SALE] = number(g.forced);
++                    detail.cell[COL_FORCED_GOLD] = number(g.forcedGold);
++                    if (sample.hasOpening)
++                    {
++                        detail.cell[COL_OPENING_STOCK] = number(g.opening);
++                        detail.cell[COL_OPENING_INBOUND] = number(g.inbound);
++                        // Only physical changes enter the balance. Construction,
++                        // equipping a unit, events etc. can leave a signed remainder.
++                        detail.cell[COL_RESIDUAL] = number(closing - g.opening - g.produced - g.arrivals
++                            + g.departures + g.used + g.market + g.clearance + g.forced + g.waste);
++                    }
++                }
++            }
++            detail.append(out);
++        }
++
++        base.cell[COL_KIND] = L"city";
++        base.cell[COL_POP] = number(c.getPopulation());
++        base.cell[COL_ACTIVE] = number(active);
++        base.cell[COL_IDLE_EXPERTS] = number(idle);
++        base.cell[COL_OPEN_SLOTS] = number(open);
++        base.cell[COL_OCCUPIED] = number(c.isOccupation());
++        base.cell[COL_STORAGE] = number(c.getTotalYieldStored());
++        base.cell[COL_CAPACITY] = number(c.getMaxYieldCapacity());
++        base.cell[COL_FOOD] = number(c.getYieldStored(YIELD_FOOD));
++        base.cell[COL_FOOD_NET] = number(net[YIELD_FOOD]);
++        if (observed)
++            base.cell[COL_MEALS] = number(sample.meals);
++        if (sample.meals)
++        {
++            base.cell[COL_LOW] = number(sample.low);
++            base.cell[COL_EMPTY] = number(sample.empty);
++            base.cell[COL_SHORTAGES] = number(sample.shortages);
++            if (sample.shortages)
++                base.cell[COL_FIRST_SHORT] = number(sample.firstShort);
++            base.cell[COL_MISSING] = number(sample.missing);
++            if (sample.shortPop)
++            {
++                base.cell[COL_SHORT_POP] = number(sample.shortPop);
++                base.cell[COL_YIELD_NET] = number(sample.yieldNet);
++                base.cell[COL_YIELD_USE] = number(sample.yieldUse);
++                base.cell[COL_PRE_GROWTH] = number(sample.preGrowth);
++                base.cell[COL_GROWTH_NET] = number(sample.growthNet);
++                base.cell[COL_SHORT_IN] = number(sample.shortIn);
++                base.cell[COL_SHORT_OUT] = number(sample.shortOut);
++            }
++        }
++        base.cell[COL_VALUE] = number(value);
++        base.append(out);
++    }
++
++    static std::wstring snapshot(bool all, bool compact)
++    {
++        std::wstring out =
++            L"kind\tturn\tscope\towner\tnation\tcity_id\tx\ty\tfounded\tcity\tcode\titem\t"
++            L"population\tactive\tidle_experts\topen_slots\toccupied\tstorage\tcapacity\tfood\tfood_net\tvalue\t"
++            L"stock\tgross\tuse\tnet\tgap\tblocked\tinbound\treserve\timporting\texporting\t"
++            L"seats\tfilled\tstart\tend\trecording\tpasses\tarrivals\tdepartures\tconsumed\t"
++            L"market\toverflow_sale\twaste\tstaff_calls\tstaff_us\troute_calls\troute_us\tworkshop_dispatch\tport_stops\t"
++            L"opening_stock\topening_inbound\tclosing_stock\tproduced\troute_dispatch\tmarket_gold\t"
++            L"clearance_sale\tclearance_gold\tforced_sale\tforced_gold\tresidual\tstaff_runs\tstaff_total_us\tprepare_us\tplacement_us\t"
++            L"exchange_us\tstaff_unlocked\tjob_trials\tswap_rows\tparallel_rows\tswap_attempts\t"
++            L"batch_calls\tbatch_us\tfound_calls\tfound_us\tstrategy_calls\tstrategy_us\t"
++            L"food_checks\tfood_low\tfood_zero\tfood_shortages\tfood_first_short\tfood_missing\t"
++            L"short_pop\tshort_yield_net\tshort_yield_use\tshort_stock\tshort_growth_net\tshort_in\tshort_out\n";
++        std::set<int> experts;
++        for (ProfessionTypes p = FIRST_PROFESSION; p < NUM_PROFESSION_TYPES; ++p)
++        {
++            const CvProfessionInfo& job = GC.getProfessionInfo(p);
++            if (job.isCitizen() && job.LbD_getExpert() >= 0)
++                experts.insert((UnitClassTypes)job.LbD_getExpert());
++        }
++        Row base;
++        const int turn = GC.getGameINLINE().getGameTurn();
++        base.cell[COL_TURN] = number(turn);
++        base.cell[COL_SCOPE] = all ? L"all" : L"own";
++        base.cell[COL_RECORDING] = number(recording);
++        if (history().first >= 0)
++        {
++            base.cell[COL_START] = number(history().first);
++            base.cell[COL_END_TURN] = number(recording ? turn : history().last);
++        }
++        base.cell[COL_KIND] = L"report";
++        base.append(out);
++        for (int p = 0; p < MAX_PLAYERS; ++p)
++        {
++            if (!all && p != GC.getGameINLINE().getActivePlayer()) continue;
++            CvPlayer& player = GET_PLAYER((PlayerTypes)p);
++            if (!eligible(player)) continue;
++            base.cell[COL_OWNER] = number(p);
++            base.cell[COL_NATION] = label(player.getCivilizationShortDescription());
++            Cargo cargo;
++            fleet(player, base, cargo, out);
++            int it;
++            for (CvCity* c = player.firstCity(&it); c; c = player.nextCity(&it))
++                colony(*c, base, cargo, experts, compact, out);
++        }
++        return out;
++    }
++
++    static std::wstring save(const std::wstring& data, const wchar_t* suffix = L"",
++                             const std::wstring& destination = std::wstring(), const wchar_t* prefix = L"TES")
++    {
++        const std::wstring folder = destination.empty() ? reportFolder() : destination;
++        if (folder.empty()) return L"Export failed. Check USERPROFILE and path length.";
++        if (!CreateDirectoryW(folder.c_str(), NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
++            return L"Cannot create " + folder;
++        int len = WideCharToMultiByte(CP_UTF8, 0, data.c_str(), int(data.size()), NULL, 0, NULL, NULL);
++        if (len <= 0) return L"Export failed while measuring text.";
++        std::vector<char> bytes(len + 3);
++        bytes[0] = char(0xef); bytes[1] = char(0xbb); bytes[2] = char(0xbf);
++        if (WideCharToMultiByte(CP_UTF8, 0, data.c_str(), int(data.size()), &bytes[3], len, NULL, NULL) != len)
++            return L"Export failed while encoding text.";
++        SYSTEMTIME now;
++        GetLocalTime(&now);
++        for (int i = 0; i < 100; ++i)
++        {
++            std::wstring file = folder + CvWString::format(L"\\%s-T%d-%04d%02d%02d-%02d%02d%02d-%02d", prefix,
++                GC.getGameINLINE().getGameTurn(), now.wYear, now.wMonth, now.wDay,
++                now.wHour, now.wMinute, now.wSecond, i).c_str() + suffix + L".tsv";
++            HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
++            if (f == INVALID_HANDLE_VALUE)
++            {
++                if (GetLastError() == ERROR_FILE_EXISTS) continue;
++                break;
++            }
++            DWORD written = 0;
++            bool ok = WriteFile(f, &bytes[0], DWORD(bytes.size()), &written, NULL) && written == bytes.size();
++            if (CloseHandle(f) && ok) return L"Saved " + file;
++            DeleteFileW(file.c_str());
++            break;
++        }
++        return L"Could not write to " + folder;
++    }
++
++    // WTP owns turn processing. Only sample at the same player's turn boundary.
++    // The session lives outside the save and never changes the reports preference.
++    static std::wstring newRunFolder(int turns, int seed)
++    {
++        const std::wstring root = reportFolder();
++        if (root.empty() || (!CreateDirectoryW(root.c_str(), NULL) && GetLastError() != ERROR_ALREADY_EXISTS))
++            return L"";
++        std::wstring build = L"Observatory-1-rc1";
++#ifdef TES_OBSERVER_REVISION
++        build += CvWString::format(L"-%08x", unsigned(TES_OBSERVER_REVISION));
++#endif
++        build += CvWString::format(L"-S%d", seed);
++        SYSTEMTIME now;
++        GetLocalTime(&now);
++        for (int i = 0; i < 100; ++i)
++        {
++            const std::wstring folder = root + CvWString::format(
++                L"\\Observer-%s-P%d-T%d-N%d-%04d%02d%02d-%02d%02d%02d-%02d", build.c_str(),
++                GC.getGameINLINE().getActivePlayer(), GC.getGameINLINE().getGameTurn(), turns,
++                now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, i).c_str();
++            if (folder.size() + 76 >= MAX_PATH) break;
++            if (CreateDirectoryW(folder.c_str(), NULL)) return folder;
++            if (GetLastError() != ERROR_ALREADY_EXISTS) break;
++        }
++        return L"";
++    }
++
++
++    // A marker is only a local record of a closed interval. Never mark snapshots,
++    // manual re-exports, baselines, failed writes or interrupted terminal turns.
++    static void closed(const std::wstring& result, bool all)
++    {
++        try
++        {
++            int end = GC.getGameINLINE().getGameTurn();
++            if (result.compare(0, 6, L"Saved ") || end <= history().first ||
++                original != GC.getGameINLINE().getActivePlayer() || control < 1 || control > 3) return;
++            wchar_t batch[2];
++            bool job = GetEnvironmentVariableW(L"TES_JOB", batch, 2) != 0;
++            std::wstring line = L"wtp421-rc1 " + number(GetCurrentProcessId()) + L" " +
++                number(loadTime) + L" " + number(sessionTime) + L" " + number(opened) + L" " +
++                number(history().first) + L" " + number(end) + L" " + number(original) + L" " +
++                number(control) + L" " + number(job) + L" " + number(fixedSeed);
++            for (int p = 0; p < MAX_PLAYERS; ++p)
++            {
++                if (p == original || !all) continue;
++                CvPlayer& other = GET_PLAYER((PlayerTypes)p);
++                if (!eligible(other)) continue;
++                if (other.isHuman()) return; // A second human is outside this single-player contract.
++                line += L" " + number(p);
++            }
++            std::string ascii(line.begin(), line.end());
++            std::wstring path = result.substr(6) + L".ready";
++            HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
++            if (f == INVALID_HANDLE_VALUE) return;
++            DWORD written = 0;
++            bool ok = WriteFile(f, ascii.c_str(), DWORD(ascii.size()), &written, NULL) && written == ascii.size();
++            if (!CloseHandle(f) || !ok) DeleteFileW(path.c_str());
++        }
++        catch (...) {} // Research metadata cannot prevent a local export.
++    }
++
++    // Ordinary recording is explicitly started at F1. Split off a partial
++    // window before an Observer takeover or a manual stop.
++    bool ordinaryCheckpoint(bool finish)
++    {
++        if (!recording || observing()) return true;
++        int span = GC.getGameINLINE().getGameTurn() - history().first;
++        if (span <= 0 || (!finish && span < 5)) return true;
++        try
++        {
++            controlChanged();
++            std::wstring result = save(snapshot(false, false), L"-play");
++            if (result.compare(0, 6, L"Saved ")) return false;
++            closed(result, false);
++            if (!finish) startSample();
++            return true;
++        }
++        catch (...) { return false; }
++    }
++
++    static bool writeRun(const wchar_t* suffix)
++    {
++        try
++        {
++            const std::wstring result = save(snapshot(true, false), suffix, observer.folder);
++            if (result.compare(0, 6, L"Saved ") == 0)
++            {
++                if (observing() && !wcsstr(suffix, L"victory") && !wcsstr(suffix, L"eliminated"))
++                    closed(result, true);
++                return true;
++            }
++            OutputDebugStringW(result.c_str());
++        }
++        catch (const std::exception&)
++        {
++            OutputDebugStringW(L"TES observer export failed.");
++        }
++        return false;
++    }
++
++    // One boundary per human slot, even if a callback is repeated. Accumulate
++    // in memory and exclude our own formatting and five-turn writes from timing.
++    static void startWindow()
++    {
++        observer.details = L"end\tms\trng_start\trng_end\tcalls\tcandidates\teligible\tscored\trequests\tsearches\tfailed\town_calls\town_empty\ttown\tgood"
++            L"\tlisted\tfeeder\taccepted\tbusy\tprotected\tfull\tinbound\tcrowded\tno_path\tno_room\tvalued\tlocal\tselected\trejected\tloaded\n";
++        observer.elapsed = 0;
++        observer.boundaryTime = GetTickCount();
++    }
++
++    static void measureTurn(int turn)
++    {
++        const DWORD ms = GetTickCount() - observer.boundaryTime;
++        const unsigned long rng = GC.getGameINLINE().getSorenRand().getSeed();
++        observer.elapsed += ms;
++        const RouteStats& r = observer.routes;
++        std::wstring& out = observer.details;
++        out += number(turn) + L"\t" + number(ms) + L"\t" + number(observer.rng) + L"\t" + number(rng);
++        const int counts[] = { r.calls, r.candidates, r.eligible, r.scored, r.requests, r.searches,
++            r.failed, r.ownCalls, r.ownEmpty, observer.town };
++        for (int i = 0; i < 10; ++i) out += L"\t" + number(counts[i]);
++        out.append(16, L'\t');
++        out += L"\n";
++        if (observer.town >= 0)
++        {
++            for (YieldTypes y = FIRST_YIELD; y < NUM_YIELD_TYPES; ++y)
++            {
++                const RouteTrace& g = r.goods[y];
++                if (!g.listed && !g.eligible && !g.selected && !g.loaded && !g.rejected) continue;
++                out += number(turn);
++                out.append(13, L'\t');
++                out += number(observer.town) + L"\t" + label(CvWString(GC.getYieldInfo(y).getType()));
++                const int facts[] = { g.listed, g.feeder, g.eligible, g.busy, g.protectedStock, g.full,
++                    g.inbound, g.crowded, g.noPath, g.noRoom, g.scored, g.atSource, g.selected, g.rejected, g.loaded };
++                for (int j = 0; j < 15; ++j) out += L"\t" + number(facts[j]);
++                out += L"\n";
++            }
++        }
++        observer.routes = RouteStats();
++        observer.routes.player = observer.player;
++        observer.routes.town = observer.town;
++        observer.lastTurn = turn;
++        observer.rng = rng;
++        observer.boundaryTime = GetTickCount();
++    }
++
++    std::wstring observerRun(CyGame& game, int turns)
++    {
++        if (GC.getGameINLINE().isGameMultiPlayer() || GC.getGameINLINE().getActivePlayer() == NO_PLAYER)
++            return L"";
++        if (turns == -1)
++        {
++            if (!observing()) return L"";
++            if (GC.getGameINLINE().getAIAutoPlay() > 1)
++                GC.getGameINLINE().setAIAutoPlay(1);
++            return L"Observer will return control at your next turn.";
++        }
++        if (!turns)
++        {
++            if (observing())
++                return CvWString::format(L"Running. %d turns left.", GC.getGameINLINE().getAIAutoPlay());
++            return observer.status;
++        }
++        return startObserver(game, turns, 0, -1);
++    }
++
++    std::wstring startObserver(CyGame&, int turns, int seed, int town)
++    {
++        if (GC.getGameINLINE().isGameMultiPlayer() || GC.getGameINLINE().getActivePlayer() == NO_PLAYER)
++            return L"";
++        CvPlayer& player = GET_PLAYER(GC.getGameINLINE().getActivePlayer());
++        if (seed < 0 || town < -1 || turns < 1 || turns > 200 || observing() || GC.getGameINLINE().getAIAutoPlay() ||
++            !player.isAlive() || !player.isHuman() || player.isEurope() || player.isNative() ||
++            !player.isTurnActive() || player.isAutoMoves() || player.isEndTurn() ||
++            player.getAdvancedStartPoints() >= 0)
++            return L"Start on your own turn in a single-player colonial game (1-200 turns).";
++
++        const int turn = GC.getGameINLINE().getGameTurn();
++        if (town >= 0)
++        {
++            int it;
++            CvCity* city = player.firstCity(&it);
++            while (city && city->getID() != town) city = player.nextCity(&it);
++            if (!city) return L"Choose a current town for the freight trace.";
++        }
++        // Keep a partial human interval separate from the hands-off run.
++        observer.folder = newRunFolder(turns, seed);
++        if (observer.folder.empty()) return L"Cannot create an observer folder in TES Reports.";
++        if (recording && history().first < turn)
++        {
++            if (!ordinaryCheckpoint(true))
++            {
++                RemoveDirectoryW(observer.folder.c_str());
++                observer = Observer();
++                return L"Could not save your current sample. Observer did not start.";
++            }
++            startSample();
++        }
++        observer.resume = recording;
++        observer.previous.swap(history());
++        startSample();
++        if (!writeRun(L"-baseline"))
++        {
++            RemoveDirectoryW(observer.folder.c_str());
++            history().swap(observer.previous);
++            recording = observer.resume;
++            observer = Observer();
++            return L"Baseline export failed. Observer did not start.";
++        }
++        // Only a manually stopped sample needs to be restored after the run.
++        if (observer.resume) observer.previous = History();
++        sessionTime = opened;
++        control = 2;
++        fixedSeed = seed > 0;
++        observer.until = turn + turns;
++        observer.routes.town = observer.town = town;
++        observer.routes.player = observer.player = player.getID();
++        observer.lastTurn = turn;
++        if (seed) GC.getGameINLINE().seedObserver(seed);
++        observer.rng = GC.getGameINLINE().getSorenRand().getSeed();
++        routeStats = &observer.routes;
++        startWindow();
++        GC.getGameINLINE().setAIAutoPlay(turns);
++        return L"Started";
++    }
++
++    std::wstring observerCheckpoint(const wchar_t* terminal)
++    {
++        if (!observing()) return L"";
++        const int turn = GC.getGameINLINE().getGameTurn();
++        const bool finished = terminal || !GC.getGameINLINE().getAIAutoPlay() || turn >= observer.until;
++        // A terminal callback may arrive partway through a round.
++        if (!terminal && turn > observer.lastTurn) measureTurn(turn);
++        if (!finished && turn - history().first < 5) return L"";
++        const wchar_t* kind = terminal ? terminal : !finished ? L"interval" :
++            turn >= observer.until ? L"complete" : L"stopped";
++        const std::wstring suffix = CvWString::format(L"-%s-%lums", kind, observer.elapsed);
++        bool saved = false;
++        try
++        {
++            saved = save(observer.details, suffix.c_str(), observer.folder, L"Turns").compare(0, 6, L"Saved ") == 0
++                && writeRun(suffix.c_str());
++        }
++        catch (const std::exception&) { OutputDebugStringW(L"TES observer timing export failed."); }
++        if (saved && !finished)
++        {
++            startSample();
++            startWindow();
++            return L"";
++        }
++
++        // End a failed or interrupted run before the engine advances again.
++        GC.getGameINLINE().setAIAutoPlay(0);
++        routeStats = NULL;
++        const bool resume = observer.resume;
++        if (saved && !resume) history().swap(observer.previous);
++        observer = Observer();
++        if (!saved)
++        {
++            stopSample();
++            observer.status = L"Observer export failed. Sample stopped. Retry via Export TSV with Show AI.";
++        }
++        else
++        {
++            if (resume) { fixedSeed = 0; sessionTime = 0; startSample(); }
++            else recording = false;
++            observer.status = CvWString::format(L"Observer %s at turn %d. See TES Reports.", kind, turn);
++        }
++        return observer.status;
++    }
++
++    std::wstring report(CyGame&, int action, bool includeOpponents)
++    {
++        if (GC.getGameINLINE().isGameMultiPlayer() || GC.getGameINLINE().getActivePlayer() == NO_PLAYER)
++            return L"";
++        if (action == 2 && !observing() && !recording)
++        {
++            sessionTime = 0;
++            fixedSeed = 0;
++            startSample();
++        }
++        if (action == 3 && recording && !observing())
++        {
++            if (!ordinaryCheckpoint(true)) return snapshot(includeOpponents, true);
++            stopSample();
++        }
++        std::wstring data = snapshot(includeOpponents, action != 1);
++        if (action == 1) return save(data);
++        return data;
++    }
++}
+diff --git a/Project Files/DLLSources/EconomyDiagnostics.h b/Project Files/DLLSources/EconomyDiagnostics.h
+new file mode 100644
+index 00000000..cd20f2a2
+--- /dev/null
++++ b/Project Files/DLLSources/EconomyDiagnostics.h	
+@@ -0,0 +1,62 @@
++#pragma once
++class CyGame;
++
++// Report data is local only. The optional WTP autoplay timer also ends on reload.
++namespace EconomyDiagnostics
++{
++    extern bool recording;
++    void reset();
++    void controlChanged();
++    bool ordinaryCheckpoint(bool finish);
++    // 0 reads status, -1 finishes early, a positive value starts WTP autoplay.
++    std::wstring observerRun(CyGame&, int turns);
++    // Zero retains the current game stream. A negative town disables tracing.
++    std::wstring startObserver(CyGame&, int turns, int seed, int town);
++    bool observing();
++
++    // Only the serial trade planner writes these counters. No extra path or
++    // warehouse queries. One optional city per run, identified by owner and ID.
++    struct RouteTrace
++    {
++        int listed, feeder, eligible, busy, protectedStock, full, inbound;
++        int crowded, noPath, noRoom, scored, atSource, selected, rejected, loaded;
++    };
++    struct RouteStats
++    {
++        int calls, candidates, eligible, scored, requests, searches, failed, ownCalls, ownEmpty;
++        int player, town;
++        RouteTrace goods[NUM_YIELD_TYPES];
++        RouteStats() { memset(this, 0, sizeof(*this)); }
++    };
++    extern RouteStats* routeStats;
++    // Observer autoplay belongs to this session. Keep it out of WTP autosaves.
++    int& observerTurns();
++    std::wstring observerCheckpoint(const wchar_t* terminal = NULL);
++    void production(const CvCity& city, const int* used, const int* net);
++    void foodBalance(const CvCity& city, int balance, int change);
++    void transfer(const CvCity& city, YieldTypes yield, int change);
++    void routeDispatch(const CvCity& destination, YieldTypes yield, int amount);
++    void workshopDispatch(const CvCity& destination, YieldTypes yield, int amount);
++    void portStop(PlayerTypes owner);
++    enum Removal { DOMESTIC_SALE, THRESHOLD_SALE, FORCED_SALE, UNPAID_LOSS };
++    void removal(const CvCity& city, YieldTypes yield, int amount, Removal kind, int gold);
++
++    enum Decision { STAFF, ROUTES, STAFF_BATCH, FOUNDING, MILITARY_STRATEGY };
++    class Timer
++    {
++        PlayerTypes owner;
++        Decision decision;
++        LARGE_INTEGER start, queued, assigned, finished;
++        int city, unlocked, trials, rows, parallel, attempts;
++    public:
++        Timer(PlayerTypes player, Decision which, int cityID = -1);
++        // Three phase boundaries per staffing call, never per worker pair.
++        void queueReady(int workers);
++        void jobsAssigned(int placements);
++        void exchangesDone(int searches, int scheduled, int swaps);
++        ~Timer();
++    };
++
++    // 0 snapshot, 1 export, 2 start a fresh sample, 3 stop and retain the sample.
++    std::wstring report(CyGame&, int action, bool includeOpponents);
++}
+diff --git a/Project Files/DLLSources/WorkshopYields.h b/Project Files/DLLSources/WorkshopYields.h
+new file mode 100644
+index 00000000..127eb3e9
+--- /dev/null
++++ b/Project Files/DLLSources/WorkshopYields.h	
+@@ -0,0 +1,54 @@
++#pragma once
++
++// A recipe such as cattle -> milk + cattle needs access to a herd. The
++// returned animal is neither a consumed good nor newly bred livestock.
++namespace WorkshopYields
++{
++	inline YieldTypes returnedInput(const CvProfessionInfo& kJob)
++	{
++		if (kJob.getNumYieldsConsumed() == 1 && kJob.getNumYieldsProduced() == 2 &&
++			kJob.getYieldsProduced(1) == kJob.getYieldsConsumed(0))
++		{
++			return (YieldTypes)kJob.getYieldsConsumed(0);
++		}
++		return NO_YIELD;
++	}
++
++	// Adapted from devolution79's WTP 35e24ab7. Account for each species
++	// separately and use the same allocation in production and the tooltip.
++	// One tally per city and output. Initialise the herd table only for milk.
++	class IndoorOutput
++	{
++		int m_remaining[NUM_YIELD_TYPES];
++		bool m_initialized;
++
++	public:
++		IndoorOutput() : m_initialized(false) {}
++
++		int addWorker(const CvCity& kCity, const CvUnit& kWorker, const CvProfessionInfo& kJob, YieldTypes eYield)
++		{
++			const YieldTypes eHerd = returnedInput(kJob);
++			if (eHerd == NO_YIELD)
++				return kCity.getProfessionOutput(kWorker.getProfession(), &kWorker);
++			if (eHerd == eYield)
++				return 0;
++
++			if (!m_initialized)
++			{
++				std::fill(m_remaining, m_remaining + NUM_YIELD_TYPES, -1);
++				m_initialized = true;
++			}
++			int& iLeft = m_remaining[eHerd];
++			if (iLeft < 0)
++			{
++				// Slaughter takes priority. Newly raised animals are available next turn.
++				iLeft = std::max(0, kCity.getYieldStored(eHerd) - kCity.getRawYieldConsumed(eHerd));
++			}
++			if (iLeft == 0)
++				return 0;
++			const int iUsed = std::min(iLeft, kCity.getProfessionOutput(kWorker.getProfession(), &kWorker));
++			iLeft -= iUsed;
++			return iUsed;
++		}
++	};
++}

@@ -1,0 +1,17 @@
+{
+  "name": "tes-observatory-collector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "smoke": "node test/smoke.mjs",
+    "preview": "wrangler deploy --dry-run",
+    "check-account": "wrangler whoami"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0",
+    "miniflare": "5.20261217.1"
+  }
+}

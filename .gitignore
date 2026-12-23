@@ -1,0 +1,12 @@
+settings.json
+node_modules/
+.wrangler/
+.env*
+.dev.vars*
+__pycache__/
+*.pyc
+*.ColonizationSave
+*.packet
+*.log
+scratch/
+*.zip

@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>TES · Compare colonial economies</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:4vw 3vw;background:#f6f3eb;color:#213935;font:16px/1.5 system-ui,sans-serif}
+header{border-top:5px solid #185952;padding:15px 0}
+small,th,label{font-weight:650;font-size:13px;letter-spacing:.035em}
+small{color:#8e451d;text-transform:uppercase;letter-spacing:.15em}
+h1{font:normal clamp(30px,4vw,47px)/1.15 Georgia,serif;margin:12px 0}
+p{margin:6px 0 16px}
+#files,.bar{display:flex;flex-wrap:wrap;gap:12px}
+#files label{flex:1 1 270px;background:#fffefa;padding:16px;border:1px solid #cdcfc2;border-radius:6px}
+input,select,button,input::file-selector-button{font:inherit;color:inherit;padding:9px 13px;border:1px solid #abb8b2;border-radius:4px;background:white}
+button,input::file-selector-button{background:#185952;color:white;border:0;cursor:pointer;margin-right:12px}
+input[type=file]{padding:6px 0;border:none;width:100%;background:none;display:block}
+output{display:block;color:#185952;font-weight:450}
+#notice{color:#884318;margin:14px 0;white-space:pre-line}
+#summary{padding:10px 0 20px;font-size:18px}
+.bar{align-items:end}
+select,input[type=search]{display:block;margin-top:3px;max-width:100%}
+#count{margin-left:auto;font-size:14px}
+#grid{max-height:58vh;overflow:auto;background:white;border-bottom:1px solid #d5dacd}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px}
+th,td{text-align:left;padding:9px 13px;border-bottom:1px solid #e6e5dc}
+th{position:sticky;top:0;background:#203d39;color:#fff}
+td:nth-last-child(-n+3),th:nth-last-child(-n+3){text-align:right}
+tr:nth-child(even){background:#faf9f5}
+tr:hover{background:#faf0d7}
+td:last-child{font-weight:650;color:#125653}
+#hint{font-size:14px;color:#49615a;margin:15px 0}
+footer{margin-top:24px;border-top:1px solid #b6bcae;padding:14px 0;font-size:14px}
+</style>
+<header><small>TES Observatory &nbsp; / &nbsp; WTP 4.2.1</small>
+<h1>Compare colonial economies</h1>
+<p>Load two saves from the same campaign in turn. Use <b>F1 → Economy → Export TSV</b> in each one. Choose the files from <b>%USERPROFILE%\TES Reports</b> below.</p></header>
+<div id="files">
+<label>A &nbsp;·&nbsp; Baseline<input id="a" type="file" accept=".tsv"><output id="aInfo"></output></label>
+<label>B &nbsp;·&nbsp; Comparison<input id="b" type="file" accept=".tsv"><output id="bInfo"></output></label>
+</div>
+<div role="status" id="notice"></div>
+<section id="overview" hidden>
+<label>Focus nation <select id="focus"></select></label>
+<div style="overflow:auto;margin-top:12px"><table>
+<thead><tr><th>Report</th><th>Nation</th><th>Towns</th><th>People</th><th>Net food</th><th>Empty &amp; losing</th><th>People there</th><th>Inputs</th><th>Idle experts</th><th>Over capacity</th><th>Value / person</th></tr></thead>
+<tbody id="profiles"></tbody></table></div>
+<p style="font-size:14px">Choose your nation to separate its results from the other nations in each file. Empty towns count only when losing food. Inputs count distinct non-food goods used this turn. Value uses fixed reference prices. The figures describe current assignments.</p>
+<div id="rations" hidden>
+<h2>Recorded food shortages</h2>
+<div style="overflow:auto"><table>
+<thead><tr><th>Report</th><th>Nation</th><th>Towns checked</th><th>Towns short</th><th>Checks</th><th>Exactly empty</th><th>Shortages</th><th>Food missing</th><th>First short turn</th><th>Lowest balance</th></tr></thead>
+<tbody id="meals"></tbody></table></div>
+<p style="font-size:14px">Each check covers one town at the end of food production and consumption, before growth or emergency relief. Exactly zero covers that turn. A negative balance counts as a shortage even if a delivery arrives later. Compare equal recording periods. Only towns present at export contribute.</p>
+</div>
+</section>
+<main hidden id="results">
+<div id="summary"></div>
+<div class="bar">
+<label>Measure<select id="field"></select></label>
+<label>Filter<input id="search" type="search" placeholder="Nation, town or good"></label>
+<label><input id="changed" type="checkbox" checked> Changes only</label>
+<span id="count"></span>
+</div>
+<p id="hint"></p>
+<div id="grid"><table>
+<thead><tr><th>Nation</th><th>Colony</th><th>Detail</th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+<tbody id="body"></tbody></table></div>
+</main>
+<footer>Files stay on this device. Match colonies by player, map location and founding turn. A changed owner appears as a loss and a gain. A dash means no comparable figure. Timings are elapsed microseconds and vary between runs.</footer>
+<script>
+"use strict";
+const warehouse = "Warehouse audit";
+const foodGroup = "Recorded food";
+const workGroup = "Staffing by town";
+const timeGroup = "Empire decisions";
+const groups = [
+  ["Colonies","city","population Population|active Productive workers (est.)|idle_experts Idle experts|open_slots Vacant jobs|occupied Occupation|storage Stored|capacity Capacity|food Food stock|food_net Net food per turn|value Local value added (est.)"],
+  ["Production","yield","stock Stock|gross Gross output|use Input use|net Net per turn|gap Input shortage|blocked Blocked raw output|inbound En route|reserve Protected stock|importing Import enabled|exporting Export enabled"],
+  ["Workplaces","facility","open_slots Vacant jobs by workplace|filled Workers|seats Workplaces"],
+  ["Specialists","expert","idle_experts Idle by expert type"],
+  ["Transport","fleet","filled Occupied slots|seats Total slots"],
+  ["Recorded flows","yield","arrivals Unloaded|departures Loaded|consumed Production use and food demand|market Domestic sales|overflow_sale Clearance and forced sales|waste Waste|workshop_dispatch Sent to crowded workshops"],
+  ["Decision times","fleet","staff_calls Assignment calls|staff_us Assignment time|route_calls Routing calls|route_us Routing time|port_stops Blocked departures ended"],
+  [foodGroup,"city","food_checks Food checks|food_low Lowest food balance|food_zero Exactly empty after use|food_shortages Shortage count|food_first_short First turn short|food_missing Food units missing"],
+  [workGroup,"city","staff_runs Assignment runs|staff_total_us Total assignment time|prepare_us Preparation time|placement_us Job placement time|exchange_us Swap evaluation time|staff_unlocked Unlocked queue entries|job_trials Placement attempts|swap_rows Residents checked|parallel_rows Rows submitted to scheduler|swap_attempts Swaps attempted"],
+  [timeGroup,"fleet","batch_calls Assignment batches|batch_us Assignment batch time|found_calls Settlement surveys|found_us Settlement survey time|strategy_calls Military strategy calls|strategy_us Military strategy time"],
+  [warehouse,"yield","opening_stock Opening stock|opening_inbound Already en route at start|produced Local output|route_dispatch New route pickups for town|market_gold Domestic sales (gold)|clearance_sale Voluntary clearance (units)|clearance_gold Voluntary clearance (gold)|forced_sale Forced sales (units)|forced_gold Forced sales (gold)|closing_stock Closing stock|residual Other net stock change"]
+];
+const measures = groups.flatMap(([group,kind,list],index)=>list.split("|").map(entry=>{
+  const [field,...words]=entry.split(" ");
+  return {group,kind,field,title:words.join(" "),sample:index>=5,audit:group===warehouse};
+}));
+// Mirror schema.json here so local file viewing needs no server or fetch.
+const stockCodes = new Set(["YIELD_BAKERY_GOODS","YIELD_BARLEY","YIELD_BEER","YIELD_BELLS","YIELD_BLACK_POWDER","YIELD_BLADES","YIELD_CANNONS","YIELD_CASSAVA","YIELD_CATTLE","YIELD_CHAR_COAL","YIELD_CHEESE","YIELD_CHICKEN","YIELD_CHOCOLATE","YIELD_CIGARS","YIELD_CLAY","YIELD_CLOTH","YIELD_COAL","YIELD_COATS","YIELD_COCA_LEAVES","YIELD_COCHINEAL","YIELD_COCOA","YIELD_COCOA_FRUITS","YIELD_COFFEE","YIELD_COFFEE_BERRIES","YIELD_COLOURED_CLOTH","YIELD_COLOURED_WOOL_CLOTH","YIELD_COTTON","YIELD_CRIME","YIELD_CROSSES","YIELD_CULTURE","YIELD_DOWNS","YIELD_EDUCATION","YIELD_EVERYDAY_CLOTHES","YIELD_FESTIVE_CLOTHES","YIELD_FIELD_WORKER_TOOLS","YIELD_FLAX","YIELD_FOOD","YIELD_FRUITS","YIELD_FUR","YIELD_FURNITURE","YIELD_GEESE","YIELD_GEMS","YIELD_GOAT_HIDE_BOOTS","YIELD_GOAT_HIDES","YIELD_GOATS","YIELD_GOLD","YIELD_GRAPES","YIELD_HAMMERS","YIELD_HAPPINESS","YIELD_HARDWOOD","YIELD_HEALTH","YIELD_HEMP","YIELD_HIDES","YIELD_HOOCH","YIELD_HORSES","YIELD_HOUSEHOLD_GOODS","YIELD_INDIGO","YIELD_KAUTSCHUK","YIELD_LAW","YIELD_LEATHER","YIELD_LOGWOOD","YIELD_LUMBER","YIELD_LUXURY_GOODS","YIELD_MAPLE_SIRUP","YIELD_MILK","YIELD_MUSKETS","YIELD_OLIVE_OIL","YIELD_OLIVES","YIELD_ORE","YIELD_PADDED_FURNITURE","YIELD_PADDED_LEATHER_COATS","YIELD_PEANUTS","YIELD_PEAT","YIELD_PIG_LEATHER","YIELD_PIG_SKIN","YIELD_PIGS","YIELD_POTTERY","YIELD_PREMIUM_COATS","YIELD_PREMIUM_FUR","YIELD_RAPE","YIELD_RAPE_OIL","YIELD_RAW_SALT","YIELD_RED_PEPPER","YIELD_RICE","YIELD_ROASTED_PEANUTS","YIELD_ROPE","YIELD_RUM","YIELD_SAILCLOTH","YIELD_SALT","YIELD_SHEEP","YIELD_SILVER","YIELD_SPICES","YIELD_STONE","YIELD_SUGAR","YIELD_TOBACCO","YIELD_TOOLS","YIELD_TRADE_GOODS","YIELD_UNHAPPINESS","YIELD_VALUABLE_WOOD","YIELD_VANILLA","YIELD_VANILLA_PODS","YIELD_WHALE_BLUBBER","YIELD_WHALE_OIL","YIELD_WILD_FEATHERS","YIELD_WINE","YIELD_WOOL","YIELD_WOOL_CLOTH","YIELD_YERBA_LEAVES","YIELD_YERBA_TEA"]);
+const foodFields = ["food_checks","food_low","food_zero","food_shortages","food_missing","food_first_short"];
+function checkFood(r) {
+  function number(key) {
+    if (!/^-?[0-9]{1,10}$/.test(r[key])) throw Error("Missing or invalid "+key+" for city "+r.city_id);
+    return Number(r[key]);
+  }
+  const checks = r.food_checks ? number("food_checks") : 0;
+  const hasBalance = Boolean(r.short_stock || r.short_growth_net);
+  if (checks===0) {
+    if (hasBalance || foodFields.slice(1).some(k=>r[k])) throw Error("Unexpected food counters without checks.");
+    return;
+  }
+  const [low,zero,short,missing]=foodFields.slice(1,5).map(number);
+  let valid = zero>=0 && short>=0 && zero+short<=checks && (low<0)===(short>0);
+  if (short) {
+    const turn=number("food_first_short"), start=number("start"), worst=-low;
+    valid = valid && 0<=start && start<=turn && turn<=number("end");
+    let minimum=worst+short-1, maximum=worst*short;
+    if (hasBalance) {
+      const first=-(number("short_stock")+number("short_growth_net"));
+      valid = valid && first>=1 && first<=worst && (short>1 || first===worst);
+      minimum=first+short-1+(first<worst ? worst-1 : 0);
+      maximum=first+(short-1)*worst;
+    }
+    valid = valid && minimum<=missing && missing<=maximum;
+  } else {
+    valid = valid && !hasBalance && !r.food_first_short && missing===0 && (low===0)===(zero>0);
+  }
+  if (!valid) throw Error("Inconsistent food counters for city "+r.city_id);
+}
+function parse(text) {
+  const lines=text.replace(/^\uFEFF/,"").replace(/[\r\n]+$/,"").split(/\r?\n/);
+  const fields=lines.shift().split("\t");
+  if (new Set(fields).size!==fields.length || ![...foodFields,"city_id","kind","owner","turn","scope","x","y","founded","nation","city","code","item","start","end","passes",
+        ...measures.filter(m=>!m.audit && ![foodGroup,workGroup,timeGroup].includes(m.group) && !["workshop_dispatch","port_stops"].includes(m.field)).map(m=>m.field)].every(h=>fields.includes(h))) throw Error("Choose a TES Economy TSV export.");
+  const tables={}, totals={cities:0,pop:0};
+  let meta;
+  for (const line of lines) {
+    const cells=line.split("\t");
+    if (cells.length!==fields.length) throw Error("Incomplete row. Export this save again.");
+    const r={};
+    fields.forEach((f,i)=>{r[f]=cells[i]});
+    if (r.kind==="report" && !meta) {meta=r;continue;}
+    if (!meta || !groups.some(g=>g[1]===r.kind) || r.turn!==meta.turn || r.scope!==meta.scope ||
+        r.start!==meta.start || r.end!==meta.end)
+      throw Error("Inconsistent report.");
+    const table=tables[r.kind] || (tables[r.kind]=new Map());
+    const key=JSON.stringify([r.owner,r.x,r.y,r.founded,r.code]);
+    if (table.has(key)) throw Error("Duplicate colony or item. Check the report.");
+    table.set(key,r);
+    if (r.kind==="city") {checkFood(r);totals.cities++;totals.pop+=Number(r.population);}
+  }
+  if (!meta || !totals.cities) throw Error("No colony records. Choose a complete economy report.");
+  const site = r=>JSON.stringify([r.owner,r.city_id,r.x,r.y,r.founded]);
+  const cities = new Set(Array.from(tables.city.values(),site));
+  const yields = new Map();
+  for (const kind of ["facility","expert","yield"]) {
+    for (const row of tables[kind]?.values() || []) {
+      const id = site(row);
+      if (!cities.has(id)) throw Error("A colony row is missing. Export this report again.");
+      if (kind==="yield") {
+        if (!stockCodes.has(row.code)) throw Error("Unknown yield code.");
+        if (!yields.has(id)) yields.set(id,new Set());
+        yields.get(id).add(row.code);
+      }
+    }
+  }
+  if ([...cities].some(id=>yields.get(id)?.size!==stockCodes.size)) throw Error("Missing colony yields.");
+  return {meta,tables,totals,fields};
+}
+// A matching name is insufficient. Conquests can change the owner, so
+// compare sites by plot and foundation turn before looking at individual rows.
+function sameSites(a,b) {
+  const identity=r=>JSON.stringify([r.x,r.y,r.founded]);
+  const sites=new Set(Array.from(a.tables.city?.values() || [], identity));
+  if (!sites.size || !b.tables.city?.size) return true;
+  return Array.from(b.tables.city.values()).some(r=>sites.has(identity(r)));
+}
+function economy(report,focus,others) {
+  const keep=r=>(r.nation===focus)!==others;
+  const towns=Array.from(report.tables.city?.values() || []).filter(keep);
+  if (!towns.length) return null;
+  const goods=Array.from(report.tables.yield?.values() || []).filter(keep);
+  const sum=(rows,k)=>rows.reduce((n,r)=>n+Number(r[k]),0);
+  const exposed=towns.filter(c=>Number(c.food)===0 && Number(c.food_net)<0);
+  const inputs=new Set(goods.filter(y=>Number(y.use)>0 && !/^(YIELD_)?FOOD$/i.test(y.code)).map(y=>y.code));
+  const population=sum(towns,"population");
+  return [towns.length,population,sum(towns,"food_net"),exposed.length,sum(exposed,"population"),
+          inputs.size,sum(towns,"idle_experts"),towns.filter(c=>Number(c.storage)>Number(c.capacity)).length,
+          population ? Number((sum(towns,"value")/population).toFixed(2)) : null];
+}
+function rationSummary(report,focus,others) {
+  const towns=Array.from(report.tables.city?.values() || []).filter(r=>
+    (r.nation===focus)!==others && Number(r.food_checks)>0);
+  if (!towns.length) return null;
+  const sum=k=>towns.reduce((n,r)=>n+Number(r[k]),0);
+  const short=towns.filter(r=>Number(r.food_shortages)>0);
+  return [towns.length,short.length,sum("food_checks"),sum("food_zero"),
+          sum("food_shortages"),sum("food_missing"),
+          short.length?Math.min(...short.map(r=>Number(r.food_first_short))):null,
+          Math.min(...towns.map(r=>Number(r.food_low)))];
+}
+function measureHint(m) {
+  if (!m.sample) return "Snapshot at export. Food and production rates use current assignments. Estimated value uses fixed cargo prices.";
+  const rule="Differences require matching intervals and production pass counts. Start and stop at the same point in each turn.";
+  if (m.group===foodGroup) return "After consumption, before growth or relief. A negative balance means food ran short. The first turn stays blank if there was no shortage. Differences also require equal numbers of food checks. "+rule;
+  if (m.group===workGroup) return "Town timings can overlap. A row sent to the scheduler can run on the calling thread. "+rule;
+  if (m.group===timeGroup) return "A full assignment batch includes economic preparation and waiting for towns. Its duration overlaps town timings. Compare matching intervals.";
+  if (!m.audit) return "Recorded totals. "+rule;
+  const details={
+    opening_stock:"Stock at the start of recording. Towns founded later have no opening balance.",
+    opening_inbound:"Cargo already heading here when recording began. Only actual unloading adds to stock.",
+    closing_stock:"Stock at the end of recording, even when exported later.",
+    produced:"Actual local production during the sample, before subtracting inputs used.",
+    route_dispatch:"New pickups on domestic routes to this town, including those for crowded workshops. Only unloading adds to stock.",
+    residual:"Stock change left after production, transfers, consumption, sales and waste. Construction, equipment or events can explain it."
+  };
+  return "Only goods using warehouse space. "+(details[m.field] || "Units measure goods sold. Gold measures the proceeds credited.")+" "+rule;
+}
+function comparable(a,b) {
+  return !!a.meta.start && a.meta.start===b.meta.start && a.meta.end===b.meta.end;
+}
+function compare(a,b,m) {
+  if (a.meta.scope!==b.meta.scope) throw Error("Use the same nation scope in both reports.");
+  if (!sameSites(a,b)) throw Error("No matching colony locations and founding turns. These may be separate campaigns. Use the independent summaries above and compare each run against its own starting save.");
+  const left=a.tables[m.kind]||new Map(), right=b.tables[m.kind]||new Map(), list=[];
+  const both=comparable(a,b);
+  for (const key of new Set([...left.keys(), ...right.keys()])) {
+    const x=left.get(key), y=right.get(key), r=y||x;
+    const value=row=>row && row[m.field]!=null && row[m.field]!=="" ? Number(row[m.field]) : null;
+    const av=value(x), bv=value(y);
+    let status="",delta=null;
+    if (!x || !y) status=x?"Only A":"Only B";
+    else if (av===null || bv===null || (m.sample && (!both || x.passes!==y.passes))) status="—";
+    else if (m.group===foodGroup && x.food_checks!==y.food_checks) status="Unequal checks";
+    else delta=bv-av;
+    const city=x && y && x.city!==y.city ? x.city+" → "+y.city : r.city;
+    list.push({nation:r.nation,city,item:r.item,av,bv,delta,status});
+  }
+  return list.sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+}
+</script>
+<script>
+const el=id=>document.getElementById(id);
+const reports={}, messages={}, version={a:0,b:0};
+const format=x=>x===null?"—":x.toLocaleString();
+const signed=x=>x>0?"+"+format(x):format(x);
+const field=el("field");
+let group;
+measures.forEach((m,i)=>{
+  if (!group || group.label!==m.group) {
+    group=document.createElement("optgroup");group.label=m.group;field.append(group);
+  }
+  group.append(new Option(m.title,i));
+});
+function overview(a,b) {
+  const loaded=[a,b].filter(Boolean);
+  el("overview").hidden=!loaded.length;
+  if (!loaded.length) return;
+  const select=el("focus"), previous=select.value;
+  const nations=new Set(loaded.flatMap(r=>Array.from(r.tables.city?.values()||[], c=>c.nation)));
+  select.replaceChildren();
+  for (const nation of nations) select.add(new Option(nation,nation));
+  if (nations.has(previous)) select.value=previous;
+  const meals=el("meals");
+  meals.replaceChildren();
+  const body=el("profiles");
+  body.replaceChildren();
+  for (const [file,report] of [["A",a],["B",b]]) {
+    if (!report) continue;
+    for (const others of [false,true]) {
+      const stats=economy(report,select.value,others);
+      if (!stats) continue;
+      const row=body.insertRow();
+      row.insertCell().textContent=file+" · T"+report.meta.turn;
+      row.insertCell().textContent=others?"Other nations":select.value;
+      for (const stat of stats) row.insertCell().textContent=format(stat);
+      const checks=rationSummary(report,select.value,others);
+      if (checks) {
+        const sample=meals.insertRow();
+        sample.insertCell().textContent=file+" · T"+report.meta.start+"–"+report.meta.end;
+        sample.insertCell().textContent=others?"Other nations":select.value;
+        for (const value of checks) sample.insertCell().textContent=format(value);
+      }
+    }
+  }
+  el("rations").hidden=!meals.rows.length;
+}
+el("focus").onchange=()=>overview(reports.a,reports.b);
+function render() {
+  const {a,b}=reports;
+  overview(a,b);
+  el("results").hidden=true;
+  el("notice").textContent=Object.values(messages).filter(Boolean).join("\n");
+  if (!a || !b) return;
+  const m=measures[field.value];
+  let rows;
+  try {rows=compare(a,b,m)} catch(e) {el("notice").textContent=e.message;return}
+  el("results").hidden=false;
+  el("summary").textContent="Colonies  "+a.totals.cities+" → "+b.totals.cities+"     ·     Population  "+
+    format(a.totals.pop)+" → "+format(b.totals.pop)+" ("+signed(b.totals.pop-a.totals.pop)+")";
+  el("hint").textContent=measureHint(m);
+  const missing=["a","b"].filter(id=>!reports[id].fields.includes(m.field));
+  if (missing.length)
+    el("notice").textContent="Measure missing from "+missing.map(id=>id.toUpperCase()).join(" and ")+". Only available figures are shown.";
+  else if (m.sample && !comparable(a,b))
+    el("notice").textContent="Missing or unequal recording periods. Only individual figures are shown.";
+  const query=el("search").value.trim().toLowerCase();
+  const result=rows.filter(r=>(r.av!==null || r.bv!==null) && (!el("changed").checked || r.delta!==0) &&
+    [r.city,r.item,r.nation].join(" ").toLowerCase().includes(query));
+  const body=el("body");body.replaceChildren();
+  let end=0;
+  function more() {
+    const target=Math.min(end+500,result.length);
+    while(end<target) {
+      const r=result[end++], tr=body.insertRow();
+      for(const v of [r.nation,r.city,r.item,format(r.av),format(r.bv),r.status||signed(r.delta)])
+        tr.insertCell().textContent=v;
+    }
+    el("count").textContent=result.length ? end+" of "+result.length+" rows" : "No matching rows";
+    if(end<result.length){
+      const button=document.createElement("button");button.textContent="Show more";button.onclick=more;
+      el("count").append(" ",button);
+    }
+  }
+  el("grid").scrollTop=0;more();
+}
+for (const id of ["a","b"]) el(id).onchange=async e=>{
+  const f=e.target.files[0], tick=++version[id];
+  reports[id]=null;messages[id]="";el(id+"Info").textContent="";render();
+  if (!f) return;
+  try {
+    const text=await f.text();
+    if (tick!==version[id]) return;
+    const data=reports[id]=parse(text), m=data.meta;
+    el(id+"Info").textContent="Turn "+m.turn+" · "+(m.scope==="all"?"All nations":"Own colonies")+
+      (m.start?" · Sample "+m.start+" – "+m.end:" · Snapshot only");
+  } catch(e) {if(tick===version[id]) messages[id]=id.toUpperCase()+" — "+e.message;}
+  render();
+};
+for (const id of ["field","search","changed"]) el(id).oninput=render;
+</script>
+</html>

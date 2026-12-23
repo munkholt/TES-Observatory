@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "replace-with-your-worker",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {"enabled":false},
+  "vars": {
+    "INTAKE": "off",
+    "MOD_ID": "wtp",
+    "MOD_VERSIONS": "4.2.1",
+    "NOTICE": "v1",
+    "DAILY_REQUESTS": "1000",
+    "DAILY_BYTES": "33554432"
+  },
+  "r2_buckets": [
+    {"binding": "REPORTS", "bucket_name": "replace-with-your-private-bucket"}
+  ],
+  "durable_objects": {
+    "bindings": [{"name": "QUOTA", "class_name": "IntakeQuota"}]
+  },
+  "migrations": [{"tag":"v1","new_sqlite_classes":["IntakeQuota"]}],
+  "ratelimits": [
+    {"name":"THROTTLE","namespace_id":"9821","simple":{"limit":30,"period":60}}
+  ]
+}

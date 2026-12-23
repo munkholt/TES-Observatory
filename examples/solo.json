@@ -1,0 +1,20 @@
+[
+  {
+    "build": "observatory",
+    "start": 165,
+    "player": 0,
+    "turns": 5,
+    "seed": 421,
+    "town": -1,
+    "exclusive": true
+  },
+  {
+    "build": "observatory",
+    "start": 165,
+    "player": 0,
+    "turns": 5,
+    "seed": 421,
+    "town": -1,
+    "exclusive": true
+  }
+]
