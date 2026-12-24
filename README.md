@@ -1,6 +1,6 @@
 # TES Observatory 1.0 for We the People 4.2.1
 
-[Download the Windows kit](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.zip) · [SHA-256 checksum](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.sha256) · [Report a problem](https://github.com/munkholt/TES-Observatory/issues)
+[Download the Windows kit](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.zip) · [SHA-256 checksum](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.sha256) · [Roadmap](ROADMAP.md) · [Report a problem](https://github.com/munkholt/TES-Observatory/issues)
 
 Where did your colony’s food go? Record a few turns, compare production and consumption, and see when shortages occurred. Or start two AI runs from the same save and compare the results. Observatory works independently of TES Light and Full.
 
