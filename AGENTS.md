@@ -13,3 +13,7 @@ Read README.md and EVIDENCE.md first. Keep original saves, settings and binaries
 ## Statistical experiments
 
 Follow the repeated-trial procedure in README.md. Predefine the primary metric, analysis unit, horizon, repetitions, exclusions and stopping rule. Keep strict replay failure distinct from data corruption. Preserve valid divergent trials for outcome analysis and disclose their frequency. Keep both variants together when resampling openings. Report uncertainty and avoid performance claims from divergent workloads. Do not infer the cause of divergence from an RNG checkpoint alone.
+
+## Save browser
+
+Use the [save browser](save_browser/README.md) to identify a trusted opening. Inspect the full path, mod, revision, turn, slot and reload setting. A readable header cannot certify the payload. Decline takeover unless the user authorized that trial. Use a fresh data directory. Leave the normal Load Game route available if validation fails. A cancelled trial has no comparable outcome. Keep original saves, job folders and personal details private.

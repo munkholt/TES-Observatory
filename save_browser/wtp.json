@@ -1,0 +1,157 @@
+{
+  "leaders": {
+    "AGUEYBANA": "Agüeybaná",
+    "AOMAGUA": "Aomagua",
+    "BARANOV": "Aleksandr Baranov",
+    "BARBARIAN": "Wild Animals",
+    "BOLIVAR": "Simón Bolívar",
+    "CHAMPLAIN": "Samuel de Champlain",
+    "CHIEF_JOSEPH": "Chief Joseph",
+    "CHURCH": "The Archbishop",
+    "COCIJOEZA": "Cocijoeza",
+    "CUNHAMBEBE": "Cunhambebe",
+    "DANISH_KING": "King of Denmark",
+    "DE_SA": "Mem de Sá",
+    "DONCK": "Adriaen van der Donck",
+    "DUTCH_KING": "Stadtholder of the Netherlands",
+    "EGEDE": "Hans Egede",
+    "ENGLISH_KING": "King of England",
+    "ERENDIRA": "Eréndira",
+    "ERMAK": "Yermak Timofeyevich",
+    "FRENCH_KING": "King of France",
+    "FRONTENAC": "Louis de Frontenac",
+    "HERNAN_CORTES": "Hernán Cortés",
+    "HUAYNA_CAPAC": "Huayna Cápac",
+    "IRON_JACKET": "Iron Jacket",
+    "JAUREYBO": "Jaureybo",
+    "KONDIARONK": "Kondiaronk",
+    "LAUTARO": "Lautaro",
+    "LOGAN": "Logan",
+    "MACHIPARA": "Machipara",
+    "MANGAS_COLORADAS": "Mangas Coloradas",
+    "MONTEZUMA": "Montezuma",
+    "MUNK": "Jens Munk",
+    "NARBONA": "Narbona",
+    "OCONOSTOTA": "Oconostota",
+    "OPPUSSOQUIONUSKE": "Oppussoquionuske",
+    "ORKEKE": "Orkeke",
+    "PACAL": "Tecun Uman",
+    "PENN": "William Penn",
+    "PINE_LEAF": "Pine Leaf",
+    "PORTUGUESE_KING": "King of Portugal",
+    "PRINTZ": "Johan Printz",
+    "QUEMUENCHATOCHA": "Quemuenchatocha",
+    "RISING": "Johan Risingh",
+    "RUNNING_EAGLE": "Running Eagle",
+    "RUSSIAN_KING": "Tsar of Russia",
+    "SEPE_TIARAJU": "Sepe Tiaraju",
+    "SERPENT_QUECHQUEMITL": "Serpent Quechquemitl",
+    "SHUAR": "Nunkui",
+    "SITTING_BULL": "Sitting Bull",
+    "SOUSA": "Martim Afonso de Sousa",
+    "SPANISH_KING": "King of Spain",
+    "STUYVESANT": "Peter Stuyvesant",
+    "SWEDISH_KING": "King of Sweden",
+    "TARANO": "Tarano",
+    "TUGLAWINA": "Tuglawina",
+    "URRACA": "Urracá",
+    "WASHAKIE": "Washakie",
+    "WASHINGTON": "George Washington"
+  },
+  "nations": {
+    "ALGONQUIAN": "Algonquian",
+    "APACHE": "Apache",
+    "ARAWAK": "Arawak",
+    "AZTEC": "Aztec",
+    "BARBARIAN": "Wild Animals",
+    "BLACKFOOT": "Blackfoot",
+    "CARIBS": "Carib",
+    "CHEROKEE": "Cherokee",
+    "CHURCH": "Church",
+    "COMANCHE": "Comanche",
+    "CROW": "Crow",
+    "DENMARK": "New Denmark",
+    "DENMARK_EUROPE": "Denmark",
+    "DUTCH": "Nieuw Nederland",
+    "DUTCH_EUROPE": "The Netherlands",
+    "ENGLAND": "New England",
+    "ENGLAND_EUROPE": "England",
+    "FRANCE": "Nouvelle France",
+    "FRANCE_EUROPE": "France",
+    "GUARANI": "Guarani",
+    "GUAYMI": "Ngabe",
+    "HURON": "Huron",
+    "INCA": "Inca",
+    "INUIT": "Inuit",
+    "IROQUOIS": "Iroquois",
+    "MACHIPARO": "Machiparo",
+    "MAPUCHE": "Mapuche",
+    "MAYA": "Maya",
+    "MIXTEC": "Mixtec",
+    "MUISCA": "Muisca",
+    "NAVAJO": "Navajo",
+    "NEZ_PERCE": "Nez Perce",
+    "OMAGUA": "Omagua",
+    "PORTUGAL": "New Portugal",
+    "PORTUGAL_EUROPE": "Portugal",
+    "RUSSIA": "New Russia",
+    "RUSSIA_EUROPE": "Russia",
+    "SHOSHONE": "Shoshone",
+    "SHUAR": "Shuar",
+    "SIOUX": "Sioux",
+    "SPAIN": "Nueva España",
+    "SPAIN_EUROPE": "Spain",
+    "SWEDEN": "New Sweden",
+    "SWEDEN_EUROPE": "Sweden",
+    "TARASCANS": "Tarascans",
+    "TEHUELCHE": "Tehuelche",
+    "TOROMONA": "Toromona",
+    "TUPI": "Tupi",
+    "ZAPOTEC": "Zapotec"
+  },
+  "speeds": {
+    "TAC_BUILDUP_MODE": [
+      [
+        200,
+        6
+      ],
+      [
+        200,
+        3
+      ],
+      [
+        300,
+        2
+      ],
+      [
+        6600,
+        1
+      ]
+    ],
+    "TAC_EPIC": [
+      [
+        1200,
+        6
+      ]
+    ],
+    "TAC_MARATHON": [
+      [
+        1800,
+        4
+      ]
+    ],
+    "TAC_NORMAL": [
+      [
+        600,
+        12
+      ]
+    ],
+    "TAC_QUICK": [
+      [
+        450,
+        16
+      ]
+    ]
+  },
+  "start": 1492
+}

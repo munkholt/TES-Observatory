@@ -66,8 +66,11 @@ def all_jobs():
         yield directory(JOBS, state.parent.name)
 
 
-def pending():
-    for home in all_jobs():
+def pending(only=None):
+    if only is not None:
+        require(isinstance(only, Path) and only == directory(JOBS, only.name),
+                "Expected one existing job in this queue")
+    for home in (all_jobs() if only is None else (only,)):
         if status(home)["state"] == "queued":
             if (home / "cancel").exists():
                 mark(home, "cancelled")
@@ -273,16 +276,16 @@ class Worker:
             self.proc.wait(timeout=20)
 
 
-def next_job(active, limit):
+def next_job(active, limit, *, only=None):
     if len(active) >= limit or any(w.job.get("exclusive") for w in active):
         return None
-    home = next(pending(), None)
+    home = next(pending(only), None)
     if active and home and read(home / "job.json").get("exclusive"):
         return None
     return home
 
 
-def dispatch(run, profile, player, limit):
+def dispatch(run, profile, player, limit, *, only=None):
     """Serialize loading, watch running jobs during loads, refill as soon as possible."""
     active = []
     failed = False
@@ -329,7 +332,7 @@ def dispatch(run, profile, player, limit):
                     record(w, status(w.home)["state"])
                     retire(w)
             loading = any(w.phase == "loading" for w in active)
-            home = None if loading else next_job(active, limit)
+            home = None if loading else next_job(active, limit, only=only)
             if home:
                 sample = resources.admission(children())
                 if not sample["blocked"]:
@@ -410,8 +413,8 @@ def cleanup(run, profile, player):
     desktop.release(run)
 
 
-def work(workers):
-    if not next(pending(), None):
+def work(workers, *, only=None):
+    if not next(pending(only), None):
         print("Queue empty")
         return 0
     if SLOT.exists():
@@ -434,7 +437,7 @@ def work(workers):
         write(run / "controller.json", dict(pid=os.getpid(), workers=workers))
         desktop.guard()
         desktop.snapshot(run, profile, player)
-        return dispatch(run, profile, player, workers)
+        return dispatch(run, profile, player, workers, only=only)
     finally:
         cleanup(run, profile, player)
 

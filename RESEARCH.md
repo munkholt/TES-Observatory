@@ -43,3 +43,9 @@ ZIPs contain a manifest and allowlisted numeric city and yield tables. Pseudonym
 ## Verifying the recorder
 
 The watcher accepts only this release’s WTP marker, version and build. A different operator build cannot be authorized by renewing consent. For interactive reports the watcher uses PowerShell 7 to check the local Colonization process, its start time and the SHA-256 of its loaded DLL file. Keep the game open until the watcher acknowledges the interval. An exited game, unreadable module or mismatch leaves the report local. For completed batch runs it checks Engine’s recorded process and full DLL hash. These checks guard against configuration mistakes. A local machine can fabricate results, so research data still require review.
+
+## Upgrading from 1.0
+
+The desktop producer version changes to 1.1.0. Close the previous watcher first. A 1.0 grant does not authorize this release. If you have packets pending, review them with the original kit before changing versions. Withdrawing clears pending copies. Keep your old profile ID privately if you might request deletion. Opting in to 1.1.0 starts a new consent period and profile ID. Earlier reports are ineligible.
+
+Browsing a save or opening the stock game sends nothing. Confirming an AI trial never enables the watcher. If you have separately allowed autonomous contributions and run the watcher for this kit, completed eligible trials can contribute reports like other Engine jobs.

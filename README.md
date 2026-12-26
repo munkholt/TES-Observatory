@@ -1,17 +1,25 @@
-# TES Observatory 1.0 for We the People 4.2.1
+# TES Observatory 1.1 for We the People 4.2.1
 
-[Download the Windows kit](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.zip) · [SHA-256 checksum](https://github.com/munkholt/TES-Observatory/releases/download/v1.0.0/TES-Observatory-1.0.0.sha256) · [Roadmap](ROADMAP.md) · [Report a problem](https://github.com/munkholt/TES-Observatory/issues)
+[Download the Windows kit](https://github.com/munkholt/TES-Observatory/releases/download/v1.1.0/TES-Observatory-1.1.0.zip) · [SHA-256 checksum](https://github.com/munkholt/TES-Observatory/releases/download/v1.1.0/TES-Observatory-1.1.0.sha256) · [Roadmap](ROADMAP.md) · [Report a problem](https://github.com/munkholt/TES-Observatory/issues)
 
 Where did your colony’s food go? Record a few turns, compare production and consumption, and see when shortages occurred. Or start two AI runs from the same save and compare the results. Observatory works independently of TES Light and Full.
 
 **Start here.** Download the release ZIP and its checksum. The instructions below assume you have a working copy of [WTP 4.2.1](https://github.com/We-the-People-civ4col-mod/Mod/releases). You can read existing reports without installing the overlay.
+
+## Browse saves
+
+Double-click **Open Save Browser.cmd** on Windows with Python 3.12+ and Tk. Select files or a folder to find a campaign by nation, turn or year. Browsing works offline without game setup. The [save browser guide](save_browser/README.md) explains how to open a copy for normal play or confirm one AI trial. Both actions need a clean WTP 4.2.1 installation and local settings.
+
+**Upgrading from 1.0?** Extract to a new folder. Finish recovery and close the old watcher first. Use a fresh data folder. Research is optional and requires a new choice for 1.1.0. See [upgrading safely](RESEARCH.md#upgrading-from-10).
+
+## Record, simulate or compare
 
 **Choose your workflow.** For manual recording use a separate play copy. For automated trials keep a clean stock installation. To compare existing TSVs, open tools/compare.html directly. No game launch or research account is required for analysis.
 
 Use Windows, Civilization IV Colonization and clean We the People 4.2.1. Start WTP once and exit normally. Confirm that tbb.dll and tbbmalloc.dll sit beside Colonization.exe and a default profile exists. Back up saves and settings. Compare the output of the following PowerShell command with the distributor’s hash before extracting outside the game.
 
 ```powershell
-Get-FileHash .\TES-Observatory-1.0.0.zip -Algorithm SHA256
+Get-FileHash .\TES-Observatory-1.1.0.zip -Algorithm SHA256
 ```
 
 Extract into a new folder. Finish any recovery with the kit that created the session. Run the remaining commands from the extracted folder. Keep the original ZIP and its checksum.

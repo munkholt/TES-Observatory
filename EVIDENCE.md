@@ -1,6 +1,23 @@
-# TES Observatory 1.0 | Test results and limits
+# TES Observatory 1.1.0 | Test results and limits
 
-This release uses We the People 4.2.1 at 8f7c5f4b4bd17e3a395d4dec24937ecf24abcb8a. The instrumentation comes from Control P 223ca00c, with analysis tools from ab872ac2 and Engine input manifest 2fbb41bfdebfcf84aeaf6b7ac116163ec76f0b1da15d94eaea588b266bf70822. The recorder retains its RC1 identifier. The base r1 release differs from RC3 only in documentation and checksums. The public release uses r1a, which rebuilds the same source with WTP FinalRelease and updates the DLL identity checks.
+## Desktop save browser
+
+The save browser targets the WTP 4.2.1 uncompressed InitCore v3 header and a single human player. The estimated calendar and English names assume standard WTP data. Header readability alone cannot establish gameplay or compatibility. The stock play action accepts the verified DLL with SHA-256 `d426686f73329af1a90c20264a884699f4e6e1fefec714eb1819a8b769842ea8`. Other builds can use the regular Load Game dialog in the corresponding mod.
+
+The offline checks used copies of New Sweden at internal turns 165 and 209, including duplicate names, spaces and Unicode. The browser reported 1657 and 1701, player slot zero and randomization on reload. Coverage included invalid headers, changed selections, wrong mods, busy sessions, cancellation and three previously completed Engine jobs. No change was made to the recorder, save format or game rules.
+
+### What was tested
+
+- Two New Sweden openings with identical filenames in different folders and Unicode paths. The T165 stock game opened under human control and returned to the same turn after the regular Load Game dialog was cancelled. No Observer report was generated.
+- Two exclusive five-turn trials using the default seed policy. The reports covered turns 165–170 and 209–214, with one baseline and five consecutive turn records each. Both saves randomized on reload. These checks cover start, end and reporting. They do not establish deterministic outcomes.
+- The initial preview could pick up a second job that arrived after confirmation. The corrected browser binds Engine to the selected job. In eight independent simulated-worker checks covering success, failure, cancellation and interruption, the other job remained queued and unchanged. Regular command-line queues still support automatic refill.
+- Local Windows file and folder selection, picker cancellation, saved columns, and the compact layout. The test used header-only copies on an isolated desktop. At standard scale the minimum test window was 890 × 600. Controls also fit with enlarged Tk text at the larger minimum width. Two multiplayer saves were listed and refused by both launch actions.
+
+The T165 stock and both simulation checks above used the earlier preview before the scheduling fix. All 68 tracked files matched their original hashes after each lab check. This inventory comes from the test machine.
+
+## Earlier 1.0 recorder and controller evidence
+
+This release uses We the People 4.2.1 at 8f7c5f4b4bd17e3a395d4dec24937ecf24abcb8a. The instrumentation comes from Control P 223ca00c, with analysis tools from ab872ac2 and Engine input manifest c40d1e0252e0b43d0c24ed756c2c908fae796da3fe2bd9f78d2aab7fa6349c37. The recorder retains its RC1 identifier. The base r1 release differs from RC3 only in documentation and checksums. The public release uses r1a, which rebuilds the same source with WTP FinalRelease and updates the DLL identity checks.
 
 ## FinalRelease comparison | 23 December 2026
 

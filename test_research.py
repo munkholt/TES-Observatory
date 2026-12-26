@@ -21,7 +21,7 @@ class Consent(unittest.TestCase):
         self.clock = 110
         self.enterContext(patch.object(r,"ticks",lambda:self.clock))
         self.operator = dict(mod="wtp",version="4.2.1",build=r.PRODUCER["build"],notice="v1",
-                             url="https://example.invalid/v1/reports",operator="fixture",observatory="1.0.0")
+                             url="https://example.invalid/v1/reports",operator="fixture",observatory="1.1.0")
         r.write(r.OPERATOR,self.operator)
         self.watch = r.Watch()
 

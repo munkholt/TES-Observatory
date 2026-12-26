@@ -70,7 +70,7 @@ def operator():
 # configuration relabel an interval or revive packets from a different build.
 MARKER = "wtp421-rc1"
 DLL_SHA256 = "aee05aa3cb7421da21ee9047ba0fa9d38106e40c8b1c07a5319bcf9a61058e66"
-PRODUCER = dict(mod="wtp",version="4.2.1",observatory="1.0.0",build=DLL_SHA256[:16])
+PRODUCER = dict(mod="wtp",version="4.2.1",observatory="1.1.0",build=DLL_SHA256[:16])
 
 
 def matches_producer(cfg):

@@ -486,5 +486,34 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(sim.status(job)["state"], "queued")
 
 
+    def test_scoped_late(self):
+        target,=self.jobs_for(True)
+        late=[]
+        def add(w):
+            if w.home==target:late.extend(self.jobs_for(False))
+        events=self.fake_controller(add)
+        self.assertEqual(sim.dispatch(self.root,self.profile,self.player,1,only=target),0)
+        self.assertEqual([x for op,x in events if op=='launch'],[target])
+        self.assertEqual(sim.status(late[0])['state'],'queued')
+    def test_older_cancelled_other(self):
+        other,first,target=self.jobs_for(False,True,True)
+        (other/'cancel').touch()
+        events=self.fake_controller()
+        self.assertEqual(sim.dispatch(self.root,self.profile,self.player,1,only=target),0)
+        self.assertEqual([x for op,x in events if op=='launch'],[target])
+        self.assertEqual([sim.status(x)['state'] for x in (other,first)],['queued','queued'])
+        self.assertEqual(sim.work(1,only=target),0)
+        self.assertEqual(sim.next_job([],1),first)
+    def test_scope_cancel(self):
+        a,b=self.jobs_for(True,False)
+        (a/'cancel').touch()
+        self.assertEqual(sim.work(1,only=a),0)
+        self.assertEqual(sim.status(a)['state'],'cancelled')
+        self.assertEqual(sim.status(b)['state'],'queued')
+    def test_foreign(self):
+        a,=self.jobs_for(True)
+        with self.assertRaises(ValueError):sim.work(1,only=self.root/a.name)
+
+
 if __name__ == "__main__":
     unittest.main()

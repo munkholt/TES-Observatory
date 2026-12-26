@@ -9,3 +9,7 @@ The TES team adapted WTP 4.2.1 with Control instrumentation, F1 recording, obser
 The game publisher did not author this modification.
 
 THIS MATERIAL IS NOT MADE, GUARANTEED OR SUPPORTED BY THE PUBLISHER OF THE SOFTWARE OR ITS AFFILIATES.
+
+## Desktop save browser
+
+TES Observatory adapted TES Engine’s SaveColumns reader (24 December 2026) to Python. It reads the uncompressed WTP save header following the inherited InitCore and savegame code. English nation and leader names and standard calendar increments come from WTP XML via TES Light. The desktop tool does not include player saves or the game executable.

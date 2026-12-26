@@ -1,19 +1,14 @@
 # TES Observatory roadmap
 
-[Download 1.0.0](https://github.com/munkholt/TES-Observatory/releases/tag/v1.0.0) · [Getting started](README.md) · [Suggest an experiment](https://github.com/munkholt/TES-Observatory/issues)
+[Download 1.1.0](https://github.com/munkholt/TES-Observatory/releases/tag/v1.1.0) · [Getting started](README.md) · [Suggest an experiment](https://github.com/munkholt/TES-Observatory/issues)
 
-## Available in 1.0.0
+## Available in 1.1.0
 
 Record your own games of We the People 4.2.1, run AI simulations from a save, and compare the economic reports offline. You can run several simulations at once if your PC has enough resources. Sharing reports for research is [optional and off by default](RESEARCH.md).
 
-## Planned next — a save browser
+## Save browser in 1.1.0
 
-Find a campaign using a list of saves with configurable columns, then choose what to do with it.
-
-- **Load game** would open the save for ordinary play with the matching mod. Opening it would leave recording off and the next move to you.
-- **Load and simulate** would show the starting turn, player, duration and seed settings. After you confirm, the AI would play a separate copy. You could follow progress, stop early and open the local reports.
-
-The original save would stay untouched. You could still use the game's usual Load Game dialog.
+[Browse local saves](save_browser/README.md), choose columns, sort and filter the list. Review the selected campaign and its reload settings. For supported clean WTP saves, choose **Load game** for ordinary play or **Load and simulate** for a confirmed AI trial. The in-game Load Game dialog remains available.
 
 ## Proposal — native XML A/B testing
 
